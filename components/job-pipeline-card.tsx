@@ -527,7 +527,7 @@ export const PipelineCard = memo(function PipelineCard({
       {/* SECTION 4 — CALL RESULTS: visible on the card face whenever a
           screening row exists, so incomplete calls (PRINCE JAISWAL etc.) get
           a direct entry point without opening the detail modal. */}
-      {Boolean(onViewCallResults && data.participant) && (
+      {Boolean(data.participant) && (
         <div className="mt-2">
           <button
             type="button"
