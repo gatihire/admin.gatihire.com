@@ -293,6 +293,7 @@ type AutoNudgePreview = {
   skippedNoPhone: number
   alreadyContacted: number
   bestPercent: number
+  matchCount: number
   top: Array<{ candidateId: string; name: string | null; matchPercent: number; inbound: boolean }>
   auto_nudge_sent_at?: string | null
   auto_nudge_summary?: {
@@ -320,11 +321,15 @@ function AutoNudgeStrip({ jobId }: { jobId: string }) {
   const [preview, setPreview] = useState<AutoNudgePreview | null>(null)
   const [loading, setLoading] = useState(false)
   const [running, setRunning] = useState(false)
+  // null = use the automatic threshold (80 by default). Anything else is an
+  // explicit, per-job choice by the recruiter and is never stored as the rule.
+  const [threshold, setThreshold] = useState<number | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch(`/api/jobs/${jobId}/auto-nudge`, {
+      const query = threshold === null ? "" : `?minScore=${threshold}`
+      const res = await fetch(`/api/jobs/${jobId}/auto-nudge${query}`, {
         headers: { "x-user-role": "recruiter" },
       })
       const data = await res.json()
@@ -336,7 +341,7 @@ function AutoNudgeStrip({ jobId }: { jobId: string }) {
     } finally {
       setLoading(false)
     }
-  }, [jobId])
+  }, [jobId, threshold])
 
   useEffect(() => {
     void load()
@@ -344,12 +349,19 @@ function AutoNudgeStrip({ jobId }: { jobId: string }) {
 
   const runNow = useCallback(async () => {
     if (running || !preview || preview.eligible === 0) return
+    if (preview.minScore < 80) {
+      const confirmed = window.confirm(
+        `Send now to ${preview.eligible} candidate(s) at ${preview.minScore}%+?\n\n` +
+          `The automatic rule stays at 80%. This run only uses the lower bar you picked.`
+      )
+      if (!confirmed) return
+    }
     setRunning(true)
     try {
       const res = await fetch(`/api/jobs/${jobId}/auto-nudge`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify(threshold === null ? {} : { minScore: threshold }),
       })
       const data = await readHrActionResponse<any>(res, "Auto-nudge failed")
       toast({
@@ -362,12 +374,13 @@ function AutoNudgeStrip({ jobId }: { jobId: string }) {
     } finally {
       setRunning(false)
     }
-  }, [jobId, running, preview, toast, load])
+  }, [jobId, running, preview, toast, load, threshold])
 
   const summary = preview?.auto_nudge_summary || null
   const lastRun = formatRunTime(summary?.lastRunAt || null)
   const eligible = preview?.eligible ?? 0
   const bestPercent = preview?.bestPercent ?? summary?.lastBestPercent ?? 0
+  const autoThreshold = summary?.minScore ?? 80
 
   return (
     <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5">
@@ -382,6 +395,8 @@ function AutoNudgeStrip({ jobId }: { jobId: string }) {
             <span>
               <span className="font-semibold text-emerald-700">{eligible}</span> at {preview.minScore}%+ not yet messaged
             </span>
+          ) : preview.matchCount === 0 ? (
+            <span>No candidates scored yet — use Refresh to match this job</span>
           ) : (
             <span>
               Nobody at {preview.minScore}%+ · best match <span className="font-semibold">{bestPercent}%</span>
@@ -401,6 +416,20 @@ function AutoNudgeStrip({ jobId }: { jobId: string }) {
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <Select
+            value={threshold === null ? "auto" : String(threshold)}
+            onValueChange={(v) => setThreshold(v === "auto" ? null : Number(v))}
+          >
+            <SelectTrigger className="h-7 text-xs w-[190px]" title="Bar used by this manual run. The automatic rule never changes.">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="auto">Automatic bar ({autoThreshold}%)</SelectItem>
+              {[75, 70, 65, 60].filter((v) => v !== autoThreshold).map((v) => (
+                <SelectItem key={v} value={String(v)}>Manual run at {v}%</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => void load()} disabled={loading || running}>
             {loading ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <RotateCw className="h-3.5 w-3.5 mr-1" />}
             Refresh

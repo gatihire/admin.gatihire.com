@@ -317,7 +317,12 @@ async function ensureJobMatches(job: JobRow): Promise<void> {
 async function loadRecipientCandidates(
   jobId: string,
   minScore: number
-): Promise<{ recipients: AutoNudgeRecipient[]; skippedNoPhone: number; bestPercent: number }> {
+): Promise<{
+  recipients: AutoNudgeRecipient[]
+  skippedNoPhone: number
+  bestPercent: number
+  matchCount: number
+}> {
   const [{ data: matchRows, error: matchError }, { data: appRows, error: appError }] =
     await Promise.all([
       supabaseAdmin
@@ -373,7 +378,9 @@ async function loadRecipientCandidates(
     ...(appRows || []).map((row: any) => normalizeMatchPercent(row.match_score)),
   ].reduce<number>((best, value) => (value !== null && value > best ? value : best), 0)
 
-  if (selected.length === 0) return { recipients: [], skippedNoPhone: 0, bestPercent }
+  const matchCount = (matchRows || []).length
+
+  if (selected.length === 0) return { recipients: [], skippedNoPhone: 0, bestPercent, matchCount }
 
   // Drop candidates without a phone before batching, otherwise the same
   // unreachable rows would occupy every continuation batch.
@@ -389,7 +396,7 @@ async function loadRecipientCandidates(
   }
 
   const recipients = selected.filter((row) => Boolean(phoneById.get(row.candidateId)))
-  return { recipients, skippedNoPhone: selected.length - recipients.length, bestPercent }
+  return { recipients, skippedNoPhone: selected.length - recipients.length, bestPercent, matchCount }
 }
 
 async function loadFullCandidates(ids: string[]): Promise<Map<string, ScreeningCandidate>> {
@@ -630,13 +637,15 @@ export async function previewJobAutoNudge(opts: {
   alreadyContacted: number
   /** Highest score on the job regardless of the threshold. */
   bestPercent: number
+  /** How many persisted match rows the job has. 0 means matching never ran. */
+  matchCount: number
   top: Array<{ candidateId: string; name: string | null; matchPercent: number; inbound: boolean }>
 }> {
   const minScore = resolveAutoNudgeMinScore(opts.minScore)
   const job = await loadJob(opts.jobId)
   if (!job) throw new Error("Job not found")
 
-  const { recipients, skippedNoPhone, bestPercent } = await loadRecipientCandidates(job.id, minScore)
+  const { recipients, skippedNoPhone, bestPercent, matchCount } = await loadRecipientCandidates(job.id, minScore)
   const top = recipients.slice(0, 20)
   const candidateById = await loadFullCandidates(top.map((row) => row.candidateId))
 
@@ -653,6 +662,7 @@ export async function previewJobAutoNudge(opts: {
     skippedNoPhone,
     alreadyContacted: count || 0,
     bestPercent: Math.round(bestPercent),
+    matchCount,
     top: top.map((row) => ({
       candidateId: row.candidateId,
       name: candidateById.get(row.candidateId)?.name ?? null,
