@@ -260,6 +260,51 @@ function mergeMustHaves(plan: InterviewPlan, fit?: AnalyzeInput["fit"]): FitMust
  * Stage A: ask the model only for evidence. Anything it cannot quote is marked
  * ungrounded and excluded from the score.
  */
+/**
+ * Turn raw model evidence into the row shown in the UI. Kept pure so the
+ * grounding/downgrade rules can be regression-tested without a Gemini call.
+ */
+export function normaliseEvidenceItems(
+  mustHaves: FitMustHave[],
+  byId: Map<string, any>,
+  transcript: string
+): InterviewEvidenceItem[] {
+  return mustHaves.map((mustHave) => {
+    const raw = byId.get(mustHave.id) || {}
+    const asked = raw.asked !== false && raw.status !== "not_asked"
+    const status = normaliseStatus(raw.status, asked)
+    const answerQuote = raw.answer_quote ? String(raw.answer_quote).slice(0, 2000) : null
+    const questionQuote = raw.question_quote ? String(raw.question_quote).slice(0, 2000) : null
+    const grounded = status === "not_asked" ? true : isGroundedQuote(answerQuote, transcript)
+    // Use one final status everywhere. Previously the CV-vs-call label was
+    // computed from the model's pre-grounding status while the row displayed
+    // the downgraded status — an ungrounded "verified" became "No answer"
+    // but still claimed "underclaim", which is misleading in the results UI.
+    const finalStatus: EvidenceStatus = grounded ? status : status === "not_asked" ? "not_asked" : "not_answered"
+    return {
+      must_have_id: mustHave.id,
+      topic_id: raw.topic_id ? String(raw.topic_id) : null,
+      label: mustHave.label,
+      asked: finalStatus !== "not_asked",
+      question_quote: questionQuote,
+      question_timestamp: raw.question_timestamp ? String(raw.question_timestamp).slice(0, 12) : null,
+      // Never surface a quote we could not find in the transcript; an
+      // ungrounded "verified" is downgraded so it cannot inflate the score.
+      answer_quote: grounded ? answerQuote : null,
+      answer_timestamp: raw.answer_timestamp ? String(raw.answer_timestamp).slice(0, 12) : null,
+      status: finalStatus,
+      strength: grounded ? toStrength(raw.strength, status) : 1,
+      grounded,
+      rationale: String(raw.rationale || "").slice(0, 600),
+      red_flags: Array.isArray(raw.red_flags) ? raw.red_flags.slice(0, 5).map(String) : [],
+      follow_up_used: raw.follow_up_used ? String(raw.follow_up_used).slice(0, 500) : null,
+      cv_claim: raw.cv_claim ? String(raw.cv_claim).slice(0, 1000) : null,
+      cv_status: mustHave.status,
+      cv_vs_call: cvVsCall(mustHave.status, finalStatus),
+    }
+  })
+}
+
 async function extractEvidence(input: AnalyzeInput): Promise<{
   items: InterviewEvidenceItem[]
   unplanned: InterviewAnalysis["unplanned_evidence"]
@@ -346,35 +391,7 @@ JSON:`
       if (raw?.must_have_id) byId.set(String(raw.must_have_id), raw)
     }
 
-    const items: InterviewEvidenceItem[] = mustHaves.map((mustHave) => {
-      const raw = byId.get(mustHave.id) || {}
-      const asked = raw.asked !== false && raw.status !== "not_asked"
-      const status = normaliseStatus(raw.status, asked)
-      const answerQuote = raw.answer_quote ? String(raw.answer_quote).slice(0, 2000) : null
-      const questionQuote = raw.question_quote ? String(raw.question_quote).slice(0, 2000) : null
-      const grounded = status === "not_asked" ? true : isGroundedQuote(answerQuote, input.transcript)
-      return {
-        must_have_id: mustHave.id,
-        topic_id: raw.topic_id ? String(raw.topic_id) : null,
-        label: mustHave.label,
-        asked: status !== "not_asked",
-        question_quote: questionQuote,
-        question_timestamp: raw.question_timestamp ? String(raw.question_timestamp).slice(0, 12) : null,
-        // Never surface a quote we could not find in the transcript; an
-        // ungrounded "verified" is downgraded so it cannot inflate the score.
-        answer_quote: grounded ? answerQuote : null,
-        answer_timestamp: raw.answer_timestamp ? String(raw.answer_timestamp).slice(0, 12) : null,
-        status: grounded ? status : status === "not_asked" ? "not_asked" : "not_answered",
-        strength: grounded ? toStrength(raw.strength, status) : 1,
-        grounded,
-        rationale: String(raw.rationale || "").slice(0, 600),
-        red_flags: Array.isArray(raw.red_flags) ? raw.red_flags.slice(0, 5).map(String) : [],
-        follow_up_used: raw.follow_up_used ? String(raw.follow_up_used).slice(0, 500) : null,
-        cv_claim: raw.cv_claim ? String(raw.cv_claim).slice(0, 1000) : null,
-        cv_status: mustHave.status,
-        cv_vs_call: cvVsCall(mustHave.status, status),
-      }
-    })
+    const items = normaliseEvidenceItems(mustHaves, byId, input.transcript)
 
     const unplanned = Array.isArray(parsed.unplanned_evidence)
       ? parsed.unplanned_evidence

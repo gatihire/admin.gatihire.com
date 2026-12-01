@@ -232,3 +232,21 @@ test("no CV score leaves delta null", async () => {
   assert.equal(analysis.cv_evidence_score, null)
   assert.equal(analysis.cv_vs_call_delta, null)
 })
+
+test("an ungrounded verified claim is downgraded and labelled consistently", async () => {
+  const { normaliseEvidenceItems } = await load()
+  const mustHaves = [{ id: "freight_volume", label: "Monthly freight volume", status: "not_met", weight: 3 }] as any
+  const byId = new Map([
+    [
+      "freight_volume",
+      { asked: true, status: "verified", strength: 4, answer_quote: "I handled 500 shipments a month" },
+    ],
+  ])
+  const [item] = normaliseEvidenceItems(mustHaves, byId, TRANSCRIPT)
+  assert.equal(item.status, "not_answered")
+  assert.equal(item.grounded, false)
+  assert.equal(item.answer_quote, null)
+  // The label must describe the row the recruiter actually sees, not the
+  // model's rejected claim.
+  assert.equal(item.cv_vs_call, "unresolved")
+})
