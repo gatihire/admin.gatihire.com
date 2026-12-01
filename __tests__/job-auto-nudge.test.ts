@@ -33,9 +33,9 @@ test("resolveAutoNudgeMinScore defaults to 80 and honours env + explicit overrid
 test("autoNudgeConfig has safe defaults and clamps env values", () => {
   const defaults = autoNudgeConfig({})
   assert.equal(defaults.enabled, true)
-  assert.equal(defaults.batchSize, 8)
+  assert.equal(defaults.batchSize, 5)
   assert.equal(defaults.maxRecipients, 50)
-  assert.equal(defaults.maxRuns, 8)
+  assert.equal(defaults.maxRuns, 10)
 
   const tuned = autoNudgeConfig({
     JOB_AUTO_NUDGE_ENABLED: "false",

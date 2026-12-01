@@ -43,12 +43,13 @@ itself while candidates remain.
 | --- | --- | --- |
 | `JOB_AUTO_NUDGE_ENABLED` | `true` | Set to `false` to stop automatic sends (match generation still runs). |
 | `JOB_AUTO_NUDGE_MIN_SCORE` | `80` | Percent threshold. |
-| `JOB_AUTO_NUDGE_BATCH_SIZE` | `8` | Candidates per worker invocation. |
+| `JOB_AUTO_NUDGE_BATCH_SIZE` | `5` | Candidates per worker invocation. |
 | `JOB_AUTO_NUDGE_MAX_RECIPIENTS` | `50` | Ceiling per job-open event. |
-| `JOB_AUTO_NUDGE_MAX_RUNS` | `8` | Continuation batches per event. |
+| `JOB_AUTO_NUDGE_MAX_RUNS` | `10` | Continuation batches per event. |
 
 The batch is deliberately small: each outbound candidate also generates an
-interview plan, which costs one model call.
+interview plan, which costs one model call, and the first batch of a brand-new
+job also scores the whole candidate table (about 14 seconds for 9,000 profiles).
 
 ## Match generation
 

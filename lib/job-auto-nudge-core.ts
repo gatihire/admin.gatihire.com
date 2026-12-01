@@ -62,9 +62,11 @@ export function autoNudgeConfig(env: Record<string, string | undefined> = proces
     enabled: String(env.JOB_AUTO_NUDGE_ENABLED ?? "true").toLowerCase() !== "false",
     // Each outbound candidate costs one interview-plan generation plus one
     // WhatsApp send, so the batch has to stay small enough for a 60s function.
-    batchSize: clampInt(env.JOB_AUTO_NUDGE_BATCH_SIZE, 8, 1, 50),
+    // The first batch of a brand-new job also scores the whole candidate table
+    // (~14s), which is why the batch is 5 rather than the theoretical maximum.
+    batchSize: clampInt(env.JOB_AUTO_NUDGE_BATCH_SIZE, 5, 1, 50),
     maxRecipients: clampInt(env.JOB_AUTO_NUDGE_MAX_RECIPIENTS, 50, 1, 500),
-    maxRuns: clampInt(env.JOB_AUTO_NUDGE_MAX_RUNS, 8, 1, 50),
+    maxRuns: clampInt(env.JOB_AUTO_NUDGE_MAX_RUNS, 10, 1, 50),
   }
 }
 
