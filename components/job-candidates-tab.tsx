@@ -1717,7 +1717,6 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
             onMoveStage={handleKanbanMove}
             onCallNow={(candidateId) => callCandidateNow(candidateId)}
             onNudge={(candidateId) => nudgeCandidate(candidateId)}
-            onScheduleCall={(candidateId, scheduledAtISO, timezone) => scheduleCallCandidate(candidateId, scheduledAtISO, timezone)}
             nudgeBusyCandidateId={nudgeBusyCandidate}
             callNowCandidateId={callNowCandidate}
             selectedIds={selectedIds}

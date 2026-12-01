@@ -77,8 +77,6 @@ export interface PipelineKanbanProps {
   onCallNow?: (candidateId: string) => void
   /** Send the WhatsApp nudge for a candidate. */
   onNudge?: (candidateId: string) => void
-  /** Schedule a call for a candidate at a chosen time. */
-  onScheduleCall?: (candidateId: string, scheduledAtISO: string, timezone: string) => void
   /** candidateId currently sending a nudge (for a spinner). */
   nudgeBusyCandidateId?: string | null
   /** candidateId currently placing a call. */
@@ -130,7 +128,6 @@ function Column({
   onMoveStage,
   onCallNow,
   onNudge,
-  onScheduleCall,
   nudgeBusyCandidateId,
   callNowCandidateId,
   onOpenWhatsApp,
@@ -146,7 +143,6 @@ function Column({
   onMoveStage: (id: string, to: StageSelection) => void
   onCallNow?: (candidateId: string) => void
   onNudge?: (candidateId: string) => void
-  onScheduleCall?: (candidateId: string) => void
   nudgeBusyCandidateId?: string | null
   callNowCandidateId?: string | null
   onOpenWhatsApp?: (candidateId: string) => void
@@ -176,8 +172,8 @@ function Column({
         scrollRef.current = node
         setNodeRef(node)
       }}
-      className={`flex min-w-[300px] max-w-[420px] flex-1 basis-[320px] snap-start flex-col transition-opacity ${
-        collapsed ? "" : "h-[calc(100vh-17rem)] min-h-[380px]"
+      className={`flex min-w-[360px] max-w-[460px] flex-1 basis-[400px] snap-start flex-col transition-opacity ${
+        collapsed ? "" : "min-h-[440px]"
       }`}
     >
       {/* Header: name + count + collapse. The hint is a tooltip, not
@@ -234,7 +230,6 @@ function Column({
               onMoveStage={onMoveStage}
               onCallNow={onCallNow}
               onNudge={onNudge}
-              onScheduleCall={onScheduleCall}
               nudgeBusy={nudgeBusyCandidateId === card.candidateId}
               callBusy={callNowCandidateId === card.candidateId}
               onOpenWhatsApp={onOpenWhatsApp}
@@ -319,7 +314,6 @@ export function PipelineKanban({
   onMoveStage,
   onCallNow,
   onNudge,
-  onScheduleCall,
   nudgeBusyCandidateId,
   callNowCandidateId,
   selectedIds,
@@ -329,17 +323,9 @@ export function PipelineKanban({
 }: PipelineKanbanProps) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [showRejected, setShowRejected] = useState(false)
-  const [scheduleFor, setScheduleFor] = useState<string | null>(null)
-  const [scheduleValue, setScheduleValue] = useState<string>("")
-  const [scheduling, setScheduling] = useState(false)
   const [whatsappFor, setWhatsappFor] = useState<string | null>(null)
 
   const openWhatsapp = (candidateId: string) => setWhatsappFor(candidateId)
-
-  const openSchedule = (candidateId: string) => {
-    setScheduleFor(candidateId)
-    setScheduleValue("")
-  }
   const [hideEmpty, setHideEmpty] = useState(false)
 
   // Only focus a column that actually exists on the board.
@@ -482,7 +468,6 @@ export function PipelineKanban({
               onMoveStage={onMoveStage}
               onCallNow={onCallNow}
               onNudge={onNudge}
-              onScheduleCall={openSchedule}
               nudgeBusyCandidateId={nudgeBusyCandidateId}
               callNowCandidateId={callNowCandidateId}
               onOpenWhatsApp={openWhatsapp}
@@ -572,50 +557,6 @@ export function PipelineKanban({
           ) : null}
         </DragOverlay>
       </DndContext>
-
-      {/* Schedule a call at a specific time. */}
-      <Dialog open={!!scheduleFor} onOpenChange={(open) => { if (!open && !scheduling) setScheduleFor(null) }}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Schedule a call</DialogTitle>
-            <DialogDescription>
-              Pick when to place this candidate&apos;s screening call. It will be scheduled automatically.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 py-2">
-            <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Date &amp; time</label>
-            <input
-              type="datetime-local"
-              value={scheduleValue}
-              onChange={(e) => setScheduleValue(e.target.value)}
-              className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-            />
-            <p className="text-[11px] text-zinc-400">
-              Your local time ({Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}).
-            </p>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" size="sm" disabled={scheduling} onClick={() => setScheduleFor(null)}>Cancel</Button>
-            <Button
-              size="sm"
-              disabled={scheduling || !scheduleValue}
-              onClick={async () => {
-                if (!scheduleFor || !scheduleValue || !onScheduleCall) return
-                setScheduling(true)
-                try {
-                  const iso = new Date(scheduleValue).toISOString()
-                  await onScheduleCall(scheduleFor, iso, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
-                  setScheduleFor(null)
-                } finally {
-                  setScheduling(false)
-                }
-              }}
-            >
-              {scheduling ? "Scheduling…" : "Schedule"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* WhatsApp conversation — same modal the List uses. */}
       <WhatsAppConversationModal

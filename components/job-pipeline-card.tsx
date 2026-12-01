@@ -61,7 +61,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { CalendarClock, MessageCircle, Phone, Send } from "lucide-react"
+import { MessageCircle, Phone, Send } from "lucide-react"
+import { HrExactScheduleControl } from "@/components/hr-exact-schedule-control"
 import { STAGE_SELECT_OPTIONS, type StageSelection } from "./job-pipeline-stages"
 import { type CallTruth } from "@/lib/call-truth"
 
@@ -223,7 +224,6 @@ export const PipelineCard = memo(function PipelineCard({
   onMoveStage,
   onCallNow,
   onNudge,
-  onScheduleCall,
   onOpenWhatsApp,
   callBusy = false,
   nudgeBusy = false,
@@ -239,8 +239,6 @@ export const PipelineCard = memo(function PipelineCard({
   onCallNow?: (candidateId: string) => void
   /** Send the WhatsApp nudge. */
   onNudge?: (candidateId: string) => void
-  /** Open scheduling for this candidate. */
-  onScheduleCall?: (candidateId: string) => void
   /** Open the WhatsApp conversation modal for this candidate. */
   onOpenWhatsApp?: (candidateId: string) => void
   callBusy?: boolean
@@ -296,7 +294,7 @@ export const PipelineCard = memo(function PipelineCard({
         if (e.button === 0) pressStart.current = { x: e.clientX, y: e.clientY }
       }}
       onClick={handleOpen}
-      className={`group relative rounded-lg border bg-white p-2 text-left shadow-sm transition-[border-color,box-shadow,opacity] dark:bg-zinc-900 ${
+      className={`group relative rounded-xl border bg-white p-3 text-left shadow-sm transition-[border-color,box-shadow,opacity] dark:bg-zinc-900 ${
         isDragging
           ? "opacity-40"
           : pending
@@ -342,7 +340,7 @@ export const PipelineCard = memo(function PipelineCard({
             >
               {initials}
             </span>
-            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-tight text-zinc-900 dark:text-zinc-50">
+            <span className="min-w-0 flex-1 break-words text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">
               {data.name}
             </span>
             {data.location && (
@@ -369,7 +367,7 @@ export const PipelineCard = memo(function PipelineCard({
           </div>
 
           {/* Row 2: current company + role */}
-          <p className="mt-0.5 truncate pl-[30px] text-[11px] leading-tight text-zinc-700 dark:text-zinc-300" title={data.company || undefined}>
+          <p className="mt-1 break-words pl-[30px] text-[12px] leading-snug text-zinc-700 dark:text-zinc-300" title={data.company || undefined}>
             <span className="font-semibold">{data.company || "—"}</span>
             {data.role ? <span className="text-zinc-500 dark:text-zinc-400"> · {data.role}</span> : ""}
           </p>
@@ -380,7 +378,7 @@ export const PipelineCard = memo(function PipelineCard({
             </p>
           )}
           {data.experience && (
-            <p className="mt-0.5 hidden truncate pl-[30px] text-[10px] leading-tight text-zinc-400 dark:text-zinc-500 sm:block">
+            <p className="mt-0.5 break-words pl-[30px] text-[11px] leading-tight text-zinc-400 dark:text-zinc-500">
               {data.experience}
             </p>
           )}
@@ -395,7 +393,7 @@ export const PipelineCard = memo(function PipelineCard({
 
           {/* Nudge dropdown — call now / WhatsApp nudge / schedule call,
               like the List. No need to open anything first. */}
-          {(onCallNow || onNudge || onScheduleCall) && (
+          {(onCallNow || onNudge) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
@@ -433,15 +431,6 @@ export const PipelineCard = memo(function PipelineCard({
                     <MessageCircle className="h-3.5 w-3.5 text-emerald-600" /> WhatsApp nudge
                   </DropdownMenuItem>
                 )}
-                {onScheduleCall && (
-                  <DropdownMenuItem
-                    className="gap-2 text-xs"
-                    disabled={!data.phone}
-                    onSelect={() => { suppressCardOpen(); onScheduleCall(data.candidateId) }}
-                  >
-                    <CalendarClock className="h-3.5 w-3.5 text-violet-600" /> Schedule call
-                  </DropdownMenuItem>
-                )}
                 {!data.phone && (
                   <p className="px-2 py-1 text-[10px] leading-snug text-zinc-400">
                     No phone number on file.
@@ -450,6 +439,12 @@ export const PipelineCard = memo(function PipelineCard({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+
+          {/* Schedule Call — EXACT same control the List uses. */}
+          <HrExactScheduleControl
+            participant={data.participant}
+            hasPhone={!!data.phone}
+          />
 
           {/* WhatsApp chat — open the conversation modal (like the List). */}
           {(onOpenWhatsApp || data.phone) && (
@@ -514,7 +509,7 @@ export const PipelineCard = memo(function PipelineCard({
       </div>
 
       {/* Row 3: the ONE status pill */}
-      <div className="mt-1 flex items-center gap-1.5 pl-[30px] pr-5">
+      <div className="mt-1.5 flex items-center gap-1.5 pl-[30px] pr-5">
         <span
           className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${TONE[data.status.tone]}`}
           title={data.status.label}
