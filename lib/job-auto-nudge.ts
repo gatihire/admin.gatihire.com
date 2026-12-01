@@ -425,7 +425,9 @@ async function ensureApplications(opts: {
   const rows = opts.candidateIds.map((candidateId) => ({
     job_id: opts.jobId,
     candidate_id: candidateId,
-    status: "applied",
+    // Same convention as the WhatsApp Nudge First path: a sourced candidate who
+    // is being messaged counts as being screened, not as having applied.
+    status: "ai_screen",
     source: "database",
     origin: "outbound",
     applied_at: now,
