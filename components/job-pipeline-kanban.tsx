@@ -17,7 +17,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core"
 import { Archive, ChevronDown, ChevronRight, ChevronUp, Inbox, UserX } from "lucide-react"
-import { PipelineCard, type PipelineCardData } from "./job-pipeline-card"
+import { PipelineCard, suppressCardOpen, type PipelineCardData } from "./job-pipeline-card"
 import {
   PIPELINE_COLUMNS,
   type PipelineStageId,
@@ -348,6 +348,10 @@ export function PipelineKanban({
   const handleDragEnd = (e: DragEndEvent) => {
     const id = String(e.active.id)
     setActiveId(null)
+    // A drop is never a click on the card underneath. Stop the post-drag
+    // click from opening the detail modal — on this card or any other card
+    // that has shifted under the pointer after the move re-rendered.
+    suppressCardOpen()
     const over = e.over?.id
     if (!over) return
 

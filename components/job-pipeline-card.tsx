@@ -2,6 +2,45 @@
 
 import { memo, useRef } from "react"
 import { useDraggable } from "@dnd-kit/core"
+
+// ── Card-open suppression ───────────────────────────────────────────────
+//
+// BUG: changing a candidate's stage in kanban opened the detail modal.
+//
+// Two things happen on a status change:
+//   1. React events bubble through the REACT tree, not the DOM tree. A click
+//      on a "Move to…" menu item (rendered in a portal inside this card)
+//      bubbles up to the card's onClick — opening the modal. Our
+//      stopPropagation on the trigger does not cover the item itself.
+//   2. The move re-renders and the card JUMPS to another column. A click
+//      dispatched after the jump can land on a DIFFERENT card under the
+//      pointer, opening that card's modal instead.
+//
+// A short, module-level cooldown shared across every card instance suppresses
+// any open immediately following a status change or drag, regardless of which
+// card the click lands on.
+let openSuppressUntil = 0
+
+/** Ignore "open" clicks for a moment. Called when a move starts / completes. */
+export function suppressCardOpen(ms = 500) {
+  openSuppressUntil = Date.now() + ms
+}
+
+// Clicks originating inside a menu/portal or any nested control must never
+// count as "open the card".
+const NO_OPEN_SELECTOR = [
+  "button",
+  "a",
+  "input",
+  "select",
+  "textarea",
+  '[role="menu"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[data-radix-popper-content-wrapper]',
+].join(",")
+
 import {
   AlertCircle,
   ArrowRightLeft,
@@ -196,6 +235,12 @@ export const PipelineCard = memo(function PipelineCard({
   const handleOpen = (e: React.MouseEvent) => {
     const start = pressStart.current
     pressStart.current = null
+    // A stage change / drag just happened somewhere on the board.
+    if (Date.now() < openSuppressUntil) return
+    // The click came from a nested control or a menu portal, not the card body.
+    const target = e.target as HTMLElement | null
+    if (target?.closest(NO_OPEN_SELECTOR)) return
+    // The pointer travelled far enough that this was a drag, not a click.
     if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) return
     onOpen(data.applicationId)
   }
@@ -314,7 +359,10 @@ export const PipelineCard = memo(function PipelineCard({
                     <DropdownMenuItem
                       key={option.id}
                       disabled={current}
-                      onSelect={() => onMoveStage(data.applicationId, option.id)}
+                      onSelect={() => {
+                        suppressCardOpen()
+                        onMoveStage(data.applicationId, option.id)
+                      }}
                       className="gap-2 text-xs"
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${option.chip}`} />
