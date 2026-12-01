@@ -2,6 +2,7 @@
 
 import { memo, useRef, useState } from "react"
 import { useDraggable } from "@dnd-kit/core"
+import { PhoneScreeningResultsSheet } from "./phone-screening-results-sheet"
 
 // ── Card-open suppression ───────────────────────────────────────────────
 //
@@ -277,6 +278,7 @@ export const PipelineCard = memo(function PipelineCard({
   // distance.
   const pressStart = useRef<{ x: number; y: number } | null>(null)
   const [scheduleOpen, setScheduleOpen] = useState(false)
+  const [resultsOpen, setResultsOpen] = useState(false)
 
   // Nested controls must not start a drag. The checkbox, the quick-move menu
   // and the menu items each stop pointerdown before it reaches the card.
@@ -536,6 +538,7 @@ export const PipelineCard = memo(function PipelineCard({
             onClick={(e) => {
               e.stopPropagation()
               suppressCardOpen()
+              setResultsOpen(true)
               onViewCallResults?.(data.candidateId)
             }}
             aria-label={`View call results for ${data.name}`}
@@ -558,6 +561,15 @@ export const PipelineCard = memo(function PipelineCard({
           open={scheduleOpen}
           onOpenChange={setScheduleOpen}
           onChanged={() => onScheduleCall?.(data.candidateId)}
+        />
+      )}
+
+      {/* Results sheet — opened by the card's own View analysis button. */}
+      {data.participant?.id && (
+        <PhoneScreeningResultsSheet
+          participantId={data.participant.id}
+          open={resultsOpen}
+          onOpenChange={setResultsOpen}
         />
       )}
 
