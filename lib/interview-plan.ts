@@ -931,7 +931,7 @@ export function buildPlanFromQuestions(
     must_have: true,
     order: i + 1,
     ask,
-    ask_en: undefined,
+    ask_en: ask,
     digs: COMMON_DIGS.slice(0, 2),
     strong: "Gives a concrete example with a number, a system, and their own action",
     weak: "Only theory, says the team did it, cannot give one example",
@@ -1087,9 +1087,11 @@ HARD RULES — a plan that breaks any of these is rejected and regenerated:
   Good: "Internship mein kis shipment ka rate compare kiya — kaunsi line, kitna difference?"
   Bad: "FCL aur LCL ka antar kaise handle kiya?"
   Good: "Aapne kaun sa mode handle kiya — us shipment mein kya kiya?"
-- "ask" and "ask_en" are 15 words or fewer, ONE ask, at most one "?". "ask" is
-  Hinglish in Latin script; "ask_en" is a natural English translation, never a
-  transliteration. Both must ask the same thing.
+- "ask" and "ask_en" are 15 words or fewer, ONE ask, at most one "?". The call
+  starts in English, so "ask_en" is the wording used first and "ask" is the
+  Hinglish equivalent used only after the candidate switches. They are the SAME
+  question — the agent asks one, never both. "ask" is Hinglish in Latin script;
+  "ask_en" is natural English, never a transliteration. Both must ask the same thing.
 - At most 2 digs per topic (3 x 2 digs + 3 asks = 9 spoken questions, ~5 minutes).
   Each dig is 12 words or fewer, asks for ONE thing (instance, volume, own role,
   result), and is spoken on its own turn. Every dig needs both "prompt" and
@@ -1382,6 +1384,7 @@ export function renderInterviewPlan(plan: InterviewPlan): string {
   lines.push("HOW TO RUN THIS")
   lines.push("- One topic at a time, in this order. Easy first, hardest last.")
   lines.push("- Use the English wording while the candidate is speaking English; use the Hinglish wording only after they switch. Never translate word-for-word — say the same question naturally.")
+  lines.push("- Ask each topic ONCE, in whichever language the candidate is currently using. Never ask the English wording and then the Hinglish wording, and never repeat or reword a question they have already answered.")
   lines.push(`- Ask the topic question once. Dig up to ${maxDigs} times, only when the answer is thin.`)
   lines.push("- One question per turn. Never join two digs with \"aur\" and never ask the next one while the candidate is still answering.")
   lines.push("- If the answer is already strong, move to the next topic. Do not pad.")
