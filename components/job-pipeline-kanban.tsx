@@ -17,6 +17,15 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core"
 import { Archive, ChevronDown, ChevronRight, ChevronUp, Inbox, UserX } from "lucide-react"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Button } from "@/components/ui/button"
 import { PipelineCard, suppressCardOpen, type PipelineCardData } from "./job-pipeline-card"
 import {
   PIPELINE_COLUMNS,
@@ -63,6 +72,12 @@ export interface PipelineKanbanProps {
   onToggleSelect: (applicationId: string) => void
   /** Fired when a card is dropped on (or moved to) a different stage. */
   onMoveStage: (applicationId: string, toStage: StageSelection) => void
+  /** Place a call now for a candidate. */
+  onCallNow?: (candidateId: string) => void
+  /** Send the WhatsApp nudge for a candidate. */
+  onNudge?: (candidateId: string) => void
+  /** Schedule a call for a candidate at a chosen time. */
+  onScheduleCall?: (candidateId: string, scheduledAtISO: string, timezone: string) => void
   selectedIds: Set<string>
   /** Shown when there is nothing to show. */
   emptyState?: React.ReactNode
@@ -108,6 +123,9 @@ function Column({
   onOpen,
   onToggleSelect,
   onMoveStage,
+  onCallNow,
+  onNudge,
+  onScheduleCall,
   focused,
 }: {
   stage: (typeof PIPELINE_COLUMNS)[number]
@@ -118,6 +136,9 @@ function Column({
   onOpen: (id: string) => void
   onToggleSelect: (id: string) => void
   onMoveStage: (id: string, to: StageSelection) => void
+  onCallNow?: (candidateId: string) => void
+  onNudge?: (candidateId: string) => void
+  onScheduleCall?: (candidateId: string) => void
   focused: boolean
 }) {
   // The whole column is the drop target, including the header. Making only
@@ -200,6 +221,9 @@ function Column({
               onOpen={onOpen}
               onToggleSelect={onToggleSelect}
               onMoveStage={onMoveStage}
+              onCallNow={onCallNow}
+              onNudge={onNudge}
+              onScheduleCall={onScheduleCall}
             />
           ))}
 
@@ -279,6 +303,9 @@ export function PipelineKanban({
   onOpen,
   onToggleSelect,
   onMoveStage,
+  onCallNow,
+  onNudge,
+  onScheduleCall,
   selectedIds,
   emptyState,
   rejectedCards = [],
@@ -286,6 +313,14 @@ export function PipelineKanban({
 }: PipelineKanbanProps) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [showRejected, setShowRejected] = useState(false)
+  const [scheduleFor, setScheduleFor] = useState<string | null>(null)
+  const [scheduleValue, setScheduleValue] = useState<string>("")
+  const [scheduling, setScheduling] = useState(false)
+
+  const openSchedule = (candidateId: string) => {
+    setScheduleFor(candidateId)
+    setScheduleValue("")
+  }
   const [hideEmpty, setHideEmpty] = useState(false)
 
   // Only focus a column that actually exists on the board.
@@ -419,6 +454,9 @@ export function PipelineKanban({
               onOpen={onOpen}
               onToggleSelect={onToggleSelect}
               onMoveStage={onMoveStage}
+              onCallNow={onCallNow}
+              onNudge={onNudge}
+              onScheduleCall={openSchedule}
               focused={focusedStage === col.id}
             />
           ))}
@@ -505,6 +543,50 @@ export function PipelineKanban({
           ) : null}
         </DragOverlay>
       </DndContext>
+
+      {/* Schedule a call at a specific time. */}
+      <Dialog open={!!scheduleFor} onOpenChange={(open) => { if (!open && !scheduling) setScheduleFor(null) }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Schedule a call</DialogTitle>
+            <DialogDescription>
+              Pick when to place this candidate&apos;s screening call. It will be scheduled automatically.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Date &amp; time</label>
+            <input
+              type="datetime-local"
+              value={scheduleValue}
+              onChange={(e) => setScheduleValue(e.target.value)}
+              className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            />
+            <p className="text-[11px] text-zinc-400">
+              Your local time ({Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}).
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" disabled={scheduling} onClick={() => setScheduleFor(null)}>Cancel</Button>
+            <Button
+              size="sm"
+              disabled={scheduling || !scheduleValue}
+              onClick={async () => {
+                if (!scheduleFor || !scheduleValue || !onScheduleCall) return
+                setScheduling(true)
+                try {
+                  const iso = new Date(scheduleValue).toISOString()
+                  await onScheduleCall(scheduleFor, iso, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
+                  setScheduleFor(null)
+                } finally {
+                  setScheduling(false)
+                }
+              }}
+            >
+              {scheduling ? "Scheduling…" : "Schedule"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
