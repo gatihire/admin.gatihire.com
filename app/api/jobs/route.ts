@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
-import { parseSearchRequirement, intelligentCandidateSearch } from "@/lib/intelligent-search"
-import { SupabaseCandidateService } from "@/lib/supabase-candidates"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
 import { attachAssignments } from "@/lib/jobs/assignments"
 import { bumpJobsSearchRevision } from "@/lib/jobsCacheRevision"
 import { CacheNamespace, CacheTtl, cached } from "@/lib/cache"
+import { scheduleJobAutoNudge } from "@/lib/job-auto-nudge"
 
 export async function GET(request: NextRequest) {
   const ctx = await getInternalAuthContext(request)
@@ -224,47 +223,22 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Trigger initial match generation (without heavy AI insights per candidate)
+    // Initial matches and the 80%+ automatic WhatsApp nudge run in the
+    // background (QStash). Doing this inline used to hold job creation open for
+    // a minute and sometimes timed out mid-match, so a brand-new job could be
+    // saved with no matches at all.
     try {
-        console.log("Generating initial matches for job:", jobId)
-        const baseText = [data.title || "", data.description || ""].join("\n").trim()
-        
-        const candidates = await SupabaseCandidateService.getAllCandidates()
-        // This uses Gemini only once to parse requirements, which is fast enough
-        const parsedRequirements = await parseSearchRequirement(baseText)
-        // This uses local scoring, very fast
-        const ranked = await intelligentCandidateSearch(parsedRequirements, candidates)
-
-        const maxInitialMatches = Number(process.env.INITIAL_MATCH_LIMIT || 300)
-        const minInitialScore = Number(process.env.INITIAL_MATCH_MIN_SCORE || 0.25)
-        const filteredRanked = (Array.isArray(ranked) ? ranked : [])
-          .filter((c: any) => (c.relevanceScore || 0) >= minInitialScore)
-          .slice(0, maxInitialMatches)
-        
-        const matches = filteredRanked.map((c: any) => ({
-            job_id: jobId,
-            candidate_id: c.id,
-            relevance_score: c.relevanceScore || 0,
-            match_summary: null, // No AI insight initially as requested
-            score_breakdown: c.scoreBreakdown || null,
-            source: "database",
-            created_at: new Date().toISOString()
-        }))
-        
-        if (matches.length > 0) {
-             const { error: matchError } = await supabaseAdmin
-                .from("job_matches")
-                .upsert(matches, { onConflict: "job_id,candidate_id" })
-             
-             if (matchError) {
-                 console.warn("Failed to store initial matches:", matchError)
-             } else {
-                 console.log(`Stored ${matches.length} initial matches for job ${jobId} (from ${ranked?.length || 0} scored candidates)`)
-             }
-        }
+      const scheduled = await scheduleJobAutoNudge({
+        jobId,
+        reason: "job_created",
+        createdBy: ctx.authUser.id,
+      })
+      if (!scheduled.queued) {
+        console.warn("Auto-nudge was not queued for new job:", jobId, scheduled.error)
+      }
     } catch (matchErr) {
-        console.error("Failed to generate initial matches:", matchErr)
-        // Don't fail the job creation if matching fails
+      console.error("Failed to queue initial matches/auto-nudge:", matchErr)
+      // Don't fail the job creation if matching fails
     }
 
     supabaseAdmin

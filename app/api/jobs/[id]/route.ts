@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
 import { attachAssignments } from "@/lib/jobs/assignments"
 import { bumpJobsSearchRevision } from "@/lib/jobsCacheRevision"
+import { scheduleJobAutoNudge } from "@/lib/job-auto-nudge"
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -44,6 +45,16 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const { id } = await params
     const body = await request.json().catch(() => ({}))
+
+    // Needed to tell a real "reopen" from an ordinary edit of an already-open
+    // job. Only the transition into `open` sends the automatic nudge.
+    const { data: existingJob } = await supabaseAdmin
+      .from("jobs")
+      .select("id, status")
+      .eq("id", id)
+      .maybeSingle()
+
+    const previousStatus = String(existingJob?.status || "").toLowerCase()
 
     const normalizeOptionalString = (value: unknown) => {
       if (typeof value !== "string") return value
@@ -99,6 +110,24 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     }
 
     void bumpJobsSearchRevision()
+
+    // Re-opening a job (inactive -> open) is when the automatic WhatsApp nudge
+    // fires. Ordinary edits of an already-open job stay silent.
+    const nextStatus = String(data?.status || "").toLowerCase()
+    if (previousStatus !== "open" && nextStatus === "open") {
+      try {
+        const scheduled = await scheduleJobAutoNudge({
+          jobId: id,
+          reason: "job_reopened",
+          createdBy: ctx.authUser.id,
+        })
+        if (!scheduled.queued) {
+          console.warn("Auto-nudge was not queued for reopened job:", id, scheduled.error)
+        }
+      } catch (matchErr) {
+        console.error("Failed to queue auto-nudge for reopened job:", matchErr)
+      }
+    }
 
     if (sections && sections.length > 0) {
       try {

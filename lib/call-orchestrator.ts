@@ -321,8 +321,11 @@ async function sendOutboundWithJobLink(opts: {
   nudgeH: number
   escalateH: number
   preScreenConfig: Record<string, number>
+  /** Batch callers skip the trailing job-link session message: it costs a
+   *  12-second delivery wait per candidate. */
+  skipJobLink?: boolean
 }): Promise<OutboundSendResult> {
-  const { candidate, job, client, origin, participantId, campaignId, nudgeH, escalateH, preScreenConfig } = opts
+  const { candidate, job, client, origin, participantId, campaignId, nudgeH, escalateH, preScreenConfig, skipJobLink } = opts
   const { userData, generatedQuestions, geminiPromptUsed } = await buildCallUserData(
     candidate, job, client, origin, participantId
   )
@@ -428,7 +431,7 @@ const jobLink = getPublicJobUrl(job.id)
     })
   }
 
-  if (jobLink) {
+  if (jobLink && !skipJobLink) {
     // Hold the link back so it cannot overtake the outreach. Meta delivered a
     // free-form session message ~5s BEFORE the approved template sent just
     // before it, so the candidate saw a bare URL first and the message
@@ -713,6 +716,10 @@ export interface OrchestrateScreeningInput {
       maxNoticePeriodDays?: number       // default 120 - flag if notice > 120 days
     }
   }
+  /** Outbound message options, currently only used by bulk auto-nudge runs. */
+  outreachOptions?: {
+    skipJobLink?: boolean
+  }
 }
 
 export interface OrchestrateScreeningResult {
@@ -940,6 +947,7 @@ if (i > 0 && i % WHATSAPP_BATCH_SIZE === 0) {
         candidate, job, client, origin, participantId,
         campaignId: campaign.id, nudgeH, escalateH,
         preScreenConfig,
+        skipJobLink: input.outreachOptions?.skipJobLink === true,
       })
       if (outreach.sent) nudgeSent++
       else {
@@ -984,6 +992,7 @@ if (i > 0 && i % WHATSAPP_BATCH_SIZE === 0) {
         const outbound = await sendOutboundWithJobLink({
           candidate, job, client, origin, participantId,
           campaignId: campaign.id, nudgeH, escalateH, preScreenConfig,
+          skipJobLink: input.outreachOptions?.skipJobLink === true,
         })
         if (outbound.sent) nudgeSent++
         else {
