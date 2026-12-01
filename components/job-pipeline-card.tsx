@@ -64,7 +64,7 @@ import {
 import { MessageCircle, Phone, Send, CalendarClock, BarChart3 } from "lucide-react"
 import { HrExactScheduleControl } from "@/components/hr-exact-schedule-control"
 import { STAGE_SELECT_OPTIONS, type StageSelection } from "./job-pipeline-stages"
-import { getCallTruth, type CallTruth } from "@/lib/call-truth"
+import { getCallTruth, hasViewableCallResult, type CallTruth } from "@/lib/call-truth"
 
 /**
  * The compact pipeline card.
@@ -298,13 +298,12 @@ export const PipelineCard = memo(function PipelineCard({
 
   const initials = (data.name || "?").trim().slice(0, 2).toUpperCase()
 
-  // Only a provider-confirmed completed screening has a result worth opening.
-  // getCallTruth also reports legacy `status === "completed"` rows as completed,
-  // but keeps cut-off/insufficient-evidence calls as "partial", so HR does not
-  // get a results button for a call that never really screened the candidate.
-  const callTruth = data.participant ? getCallTruth(data.participant) : null
+  // Same predicate as the List card: any call that left a result/record gets a
+  // visible results button, including "Call incomplete" rows like PRINCE JAISWAL.
+  // getCallTruth(null) is safe, so this also handles cards with no screening row.
+  const callTruth = getCallTruth(data.participant)
   const canViewCallResults = Boolean(
-    onViewCallResults && callTruth?.state === "completed",
+    onViewCallResults && hasViewableCallResult(data.participant, callTruth),
   )
 
   return (

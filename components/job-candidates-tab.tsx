@@ -36,7 +36,7 @@ import { CollectedInfoView, PreScreenVerdict } from "./candidate-collected-info"
 import { supabase } from "@/lib/supabase"
 import { WhatsAppThreadTimeline } from "./whatsapp-thread-timeline"
 import { HrExactScheduleControl } from "./hr-exact-schedule-control"
-import { getCallTruth, CALL_TRUTH_FILTERS, MAX_TOTAL_CALL_ATTEMPTS } from "@/lib/call-truth"
+import { getCallTruth, hasViewableCallResult, CALL_TRUTH_FILTERS, MAX_TOTAL_CALL_ATTEMPTS } from "@/lib/call-truth"
 import { formatAge } from "@/lib/dispatch/engine"
 import { RootCauseAnalytics } from "./root-cause-analytics"
 import {
@@ -2365,18 +2365,10 @@ function CandidateCard({ application, jobId, callStatus, participant, aiInfo, cl
   // A call that produced any outcome must always lead somewhere: even when the
   // screening came back empty (hung up after the greeting, attempt cap reached),
   // the result entry point stays visible so HR can read the transcript/notes.
-  const callHasResult = useMemo(() => {
-    if (!participant) return false
-    return Boolean(
-      participant.bolna_execution_id ||
-      participant.recording_url ||
-      participant.transcript_raw ||
-      participant.ai_summary ||
-      participant.verdict_json ||
-      participant.call_ended_at ||
-      callTruth.terminal
-    )
-  }, [participant, callTruth.terminal])
+  const callHasResult = useMemo(
+    () => hasViewableCallResult(participant, callTruth),
+    [participant, callTruth],
+  )
 
   const saveNotes = async () => {
     if (notesSaving) return

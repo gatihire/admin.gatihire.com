@@ -865,3 +865,28 @@ export function callTruthFilterId(t: CallTruth): string {
 export function callTruthBucket(p: any): CallTruth["bucket"] {
   return getCallTruth(p).bucket
 }
+
+/**
+ * True when a screening row has something HR can open in the results sheet.
+ *
+ * This is deliberately broader than `state === "completed"`. A call that was
+ * cut off mid-screening, rang out, or hit the attempt cap still leaves a
+ * recording/transcript/verdict/end marker, and the List card already lets HR
+ * open it. Both views must use this same predicate or the kanban hides a
+ * result the List exposes.
+ */
+export function hasViewableCallResult(
+  p: any,
+  truth: CallTruth = getCallTruth(p),
+): boolean {
+  if (!p) return false
+  return Boolean(
+    p.bolna_execution_id ||
+      p.recording_url ||
+      getTranscriptText(p) ||
+      p.ai_summary ||
+      p.verdict_json ||
+      p.call_ended_at ||
+      truth.terminal,
+  )
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { isIncompleteScreening } from "../lib/call-truth"
+import { hasViewableCallResult, isIncompleteScreening } from "../lib/call-truth"
 
 const base = {
   status: "completed",
@@ -35,4 +35,20 @@ test("a genuinely completed screening is not retryable as a partial", () => {
     verdict_json: { score: 7 },
   }
   assert.equal(isIncompleteScreening(row), false)
+})
+
+test("an incomplete call that left a record still has viewable results", () => {
+  const row = {
+    ...base,
+    status: "failed_partial",
+    bolna_execution_id: "exec-123",
+    call_ended_at: "2026-11-24T10:00:00Z",
+  }
+  assert.equal(isIncompleteScreening(row), true)
+  assert.equal(hasViewableCallResult(row), true)
+})
+
+test("a call that was never placed has no viewable results", () => {
+  assert.equal(hasViewableCallResult({ status: "pending" }), false)
+  assert.equal(hasViewableCallResult(null), false)
 })
