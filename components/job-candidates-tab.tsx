@@ -2366,7 +2366,7 @@ function CandidateCard({ application, jobId, callStatus, participant, aiInfo, cl
   // screening came back empty (hung up after the greeting, attempt cap reached),
   // the result entry point stays visible so HR can read the transcript/notes.
   const callHasResult = useMemo(
-    () => hasViewableCallResult(participant, callTruth),
+    () => Boolean(participant) || hasViewableCallResult(participant, callTruth),
     [participant, callTruth],
   )
 

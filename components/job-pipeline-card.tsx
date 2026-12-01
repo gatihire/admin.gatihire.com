@@ -524,27 +524,29 @@ export const PipelineCard = memo(function PipelineCard({
         </span>
       </div>
 
-      {/* SECTION 4 — CALL RESULTS: always visible on the card face.
-          Unconditional render for diagnosis; gated in a follow-up once
-          confirmed working in production. */}
-      <div className="mt-2">
-        <button
-          type="button"
-          onPointerDown={stopPointer}
-          onKeyDown={stopKey}
-          onClick={(e) => {
-            e.stopPropagation()
-            suppressCardOpen()
-            onViewCallResults?.(data.candidateId)
-          }}
-          aria-label={`View call results for ${data.name}`}
-          title="Open recording, transcript, AI score and verdict"
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-900/40"
-        >
-          <BarChart3 className="h-3.5 w-3.5" />
-          View call results
-        </button>
-      </div>
+      {/* SECTION 4 — CALL RESULTS: visible on the card face whenever a
+          screening row exists, so incomplete calls (PRINCE JAISWAL etc.) get
+          a direct entry point without opening the detail modal. */}
+      {Boolean(onViewCallResults && data.participant) && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onPointerDown={stopPointer}
+            onKeyDown={stopKey}
+            onClick={(e) => {
+              e.stopPropagation()
+              suppressCardOpen()
+              onViewCallResults?.(data.candidateId)
+            }}
+            aria-label={`View call results for ${data.name}`}
+            title="Open recording, transcript, AI score and verdict"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-900/40"
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            View call results
+          </button>
+        </div>
+      )}
 
       {/* Controlled schedule dialog — NO standalone button; opened from dropdown */}
       {data.participant?.id && (
