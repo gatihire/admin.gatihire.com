@@ -1694,6 +1694,15 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
         </div>
 
         {/* ── Board mode: the kanban ───────────────────────────────────── */}
+        {viewMode === "board" && lastNudge && (
+          <div className={`mb-2 flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs ${lastNudge.sent ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300" : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"}`}>
+            <span className="font-medium">
+              {lastNudge.sent ? "WhatsApp nudge sent to " : "No nudge sent to "}<strong>{lastNudge.name}</strong>
+            </span>
+            <button type="button" onClick={() => setLastNudge(null)} className="shrink-0 rounded px-1.5 py-0.5 hover:bg-black/5 dark:hover:bg-white/10">Dismiss</button>
+          </div>
+        )}
+
         {viewMode === "board" && (
           <PipelineKanban
             cards={filteredPipelineCards as any}
@@ -1708,6 +1717,8 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
             onCallNow={(candidateId) => callCandidateNow(candidateId)}
             onNudge={(candidateId) => nudgeCandidate(candidateId)}
             onScheduleCall={(candidateId, scheduledAtISO, timezone) => scheduleCallCandidate(candidateId, scheduledAtISO, timezone)}
+            nudgeBusyCandidateId={nudgeBusyCandidate}
+            callNowCandidateId={callNowCandidate}
             selectedIds={selectedIds}
             focusStage={activeStage !== "all" ? activeStage : null}
             rejectedCards={filteredRejectedCards as any}

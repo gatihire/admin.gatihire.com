@@ -78,6 +78,10 @@ export interface PipelineKanbanProps {
   onNudge?: (candidateId: string) => void
   /** Schedule a call for a candidate at a chosen time. */
   onScheduleCall?: (candidateId: string, scheduledAtISO: string, timezone: string) => void
+  /** candidateId currently sending a nudge (for a spinner). */
+  nudgeBusyCandidateId?: string | null
+  /** candidateId currently placing a call. */
+  callNowCandidateId?: string | null
   selectedIds: Set<string>
   /** Shown when there is nothing to show. */
   emptyState?: React.ReactNode
@@ -126,6 +130,8 @@ function Column({
   onCallNow,
   onNudge,
   onScheduleCall,
+  nudgeBusyCandidateId,
+  callNowCandidateId,
   focused,
 }: {
   stage: (typeof PIPELINE_COLUMNS)[number]
@@ -139,6 +145,8 @@ function Column({
   onCallNow?: (candidateId: string) => void
   onNudge?: (candidateId: string) => void
   onScheduleCall?: (candidateId: string) => void
+  nudgeBusyCandidateId?: string | null
+  callNowCandidateId?: string | null
   focused: boolean
 }) {
   // The whole column is the drop target, including the header. Making only
@@ -224,6 +232,8 @@ function Column({
               onCallNow={onCallNow}
               onNudge={onNudge}
               onScheduleCall={onScheduleCall}
+              nudgeBusy={nudgeBusyCandidateId === card.candidateId}
+              callBusy={callNowCandidateId === card.candidateId}
             />
           ))}
 
@@ -306,6 +316,8 @@ export function PipelineKanban({
   onCallNow,
   onNudge,
   onScheduleCall,
+  nudgeBusyCandidateId,
+  callNowCandidateId,
   selectedIds,
   emptyState,
   rejectedCards = [],
@@ -457,6 +469,8 @@ export function PipelineKanban({
               onCallNow={onCallNow}
               onNudge={onNudge}
               onScheduleCall={openSchedule}
+              nudgeBusyCandidateId={nudgeBusyCandidateId}
+              callNowCandidateId={callNowCandidateId}
               focused={focusedStage === col.id}
             />
           ))}
