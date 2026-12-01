@@ -1156,6 +1156,7 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
         location: c.location || "",
         experience: c.total_experience || "",
         phone: c.phone || "",
+        participant,
         fitScore: fitScores[app.candidate_id] ?? null,
         status: deriveCardStatus({
           clientDecision: clientDecisions?.[app.id] ?? null,

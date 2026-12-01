@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { WhatsAppConversationModal } from "@/components/whatsapp-conversation-modal"
 import { PipelineCard, suppressCardOpen, type PipelineCardData } from "./job-pipeline-card"
 import {
   PIPELINE_COLUMNS,
@@ -132,6 +133,7 @@ function Column({
   onScheduleCall,
   nudgeBusyCandidateId,
   callNowCandidateId,
+  onOpenWhatsApp,
   focused,
 }: {
   stage: (typeof PIPELINE_COLUMNS)[number]
@@ -147,6 +149,7 @@ function Column({
   onScheduleCall?: (candidateId: string) => void
   nudgeBusyCandidateId?: string | null
   callNowCandidateId?: string | null
+  onOpenWhatsApp?: (candidateId: string) => void
   focused: boolean
 }) {
   // The whole column is the drop target, including the header. Making only
@@ -173,8 +176,8 @@ function Column({
         scrollRef.current = node
         setNodeRef(node)
       }}
-      className={`flex w-[258px] shrink-0 snap-start flex-col transition-opacity ${
-        collapsed ? "" : "h-[calc(100vh-17rem)] min-h-[360px]"
+      className={`flex min-w-[300px] max-w-[420px] flex-1 basis-[320px] snap-start flex-col transition-opacity ${
+        collapsed ? "" : "h-[calc(100vh-17rem)] min-h-[380px]"
       }`}
     >
       {/* Header: name + count + collapse. The hint is a tooltip, not
@@ -234,6 +237,7 @@ function Column({
               onScheduleCall={onScheduleCall}
               nudgeBusy={nudgeBusyCandidateId === card.candidateId}
               callBusy={callNowCandidateId === card.candidateId}
+              onOpenWhatsApp={onOpenWhatsApp}
             />
           ))}
 
@@ -328,6 +332,9 @@ export function PipelineKanban({
   const [scheduleFor, setScheduleFor] = useState<string | null>(null)
   const [scheduleValue, setScheduleValue] = useState<string>("")
   const [scheduling, setScheduling] = useState(false)
+  const [whatsappFor, setWhatsappFor] = useState<string | null>(null)
+
+  const openWhatsapp = (candidateId: string) => setWhatsappFor(candidateId)
 
   const openSchedule = (candidateId: string) => {
     setScheduleFor(candidateId)
@@ -382,6 +389,13 @@ export function PipelineKanban({
     () => allCards.find((c) => c.applicationId === activeId) || null,
     [allCards, activeId],
   )
+
+  // The participant behind the candidate whose WhatsApp modal is open.
+  const whatsappParticipant = useMemo(() => {
+    if (!whatsappFor) return null
+    const card = allCards.find((c) => c.candidateId === whatsappFor) || cards.find((c) => c.candidateId === whatsappFor)
+    return card?.participant || null
+  }, [whatsappFor, allCards, cards])
 
   const visibleColumns = useMemo(
     () => (hideEmpty ? PIPELINE_COLUMNS.filter((c) => (stageTotals[c.id] || 0) > 0) : PIPELINE_COLUMNS),
@@ -455,7 +469,7 @@ export function PipelineKanban({
           </button>
         </div>
 
-        <div className="-mx-1 flex snap-x gap-2.5 overflow-x-auto px-1 pb-4">
+        <div className="-mx-1 flex snap-x items-stretch gap-3 overflow-x-auto px-1 pb-4">
           {visibleColumns.map((col) => (
             <Column
               key={col.id}
@@ -471,6 +485,7 @@ export function PipelineKanban({
               onScheduleCall={openSchedule}
               nudgeBusyCandidateId={nudgeBusyCandidateId}
               callNowCandidateId={callNowCandidateId}
+              onOpenWhatsApp={openWhatsapp}
               focused={focusedStage === col.id}
             />
           ))}
@@ -536,7 +551,7 @@ export function PipelineKanban({
         {/* The card that follows the cursor. */}
         <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
           {activeCard ? (
-            <div className="w-[242px] rotate-1 cursor-grabbing rounded-lg border border-blue-400 bg-white p-2 shadow-2xl dark:bg-zinc-900">
+            <div className="w-[300px] rotate-1 cursor-grabbing rounded-lg border border-blue-400 bg-white p-2 shadow-2xl dark:bg-zinc-900">
               <div className="flex items-center gap-1.5">
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900 text-[10px] font-bold text-white dark:bg-zinc-700">
                   {(activeCard.name || "?").trim().slice(0, 2).toUpperCase()}
@@ -601,6 +616,15 @@ export function PipelineKanban({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* WhatsApp conversation — same modal the List uses. */}
+      <WhatsAppConversationModal
+        open={!!whatsappFor}
+        onOpenChange={(open) => { if (!open) setWhatsappFor(null) }}
+        history={whatsappParticipant?.whatsapp_history}
+        candidateName={whatsappParticipant?.candidates?.name || whatsappParticipant?.name}
+        participantId={whatsappParticipant?.id || whatsappParticipant?.participant_id}
+      />
     </div>
   )
 }

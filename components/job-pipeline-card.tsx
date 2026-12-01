@@ -107,6 +107,8 @@ export interface PipelineCardData {
   stage: string
   /** Contact phone for one-tap WhatsApp / calls. */
   phone: string
+  /** Raw screening participant (for WhatsApp conversation + scheduling). */
+  participant?: any
 }
 
 export type PipelineCardStatus = {
@@ -222,6 +224,7 @@ export const PipelineCard = memo(function PipelineCard({
   onCallNow,
   onNudge,
   onScheduleCall,
+  onOpenWhatsApp,
   callBusy = false,
   nudgeBusy = false,
   draggable = true,
@@ -238,6 +241,8 @@ export const PipelineCard = memo(function PipelineCard({
   onNudge?: (candidateId: string) => void
   /** Open scheduling for this candidate. */
   onScheduleCall?: (candidateId: string) => void
+  /** Open the WhatsApp conversation modal for this candidate. */
+  onOpenWhatsApp?: (candidateId: string) => void
   callBusy?: boolean
   nudgeBusy?: boolean
   /** Some cards (rejected history) must not be draggable. */
@@ -446,21 +451,19 @@ export const PipelineCard = memo(function PipelineCard({
             </DropdownMenu>
           )}
 
-          {/* WhatsApp chat — open the conversation. */}
-          {data.phone && (
-            <a
-              href={`https://wa.me/${data.phone.replace(/[^\d]/g, "")}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Open WhatsApp chat with ${data.name}`}
-              title="Open WhatsApp chat"
+          {/* WhatsApp chat — open the conversation modal (like the List). */}
+          {(onOpenWhatsApp || data.phone) && (
+            <button
+              type="button"
+              aria-label={`Open WhatsApp conversation with ${data.name}`}
+              title="View WhatsApp conversation"
               onPointerDown={stopPointer}
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e) => { e.stopPropagation(); onOpenWhatsApp?.(data.candidateId) }}
               onKeyDown={stopKey}
               className="rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-emerald-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 dark:hover:bg-zinc-800 dark:hover:text-emerald-300"
             >
               <MessageCircle className="h-3.5 w-3.5" />
-            </a>
+            </button>
           )}
 
           {draggable && onMoveStage && (
