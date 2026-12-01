@@ -334,31 +334,38 @@ export function JobDetails({ job, onBack, initialTab, initialStage, initialCallS
     <div className="space-y-6">
       {/* Header */}
       <div className="bg-white border border-zinc-200 rounded-2xl shadow-sm overflow-hidden">
-        <div className="p-6 md:p-8">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="flex items-start gap-4">
-              <Button variant="ghost" size="icon" onClick={onBack} className="h-10 w-10 shrink-0 rounded-full border border-zinc-200 bg-white shadow-sm hover:bg-zinc-50 hover:border-zinc-300 transition-all mt-1">
-                <ArrowLeft className="h-5 w-5 text-zinc-600" />
+        <div className="p-4 md:p-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <Button variant="ghost" size="icon" onClick={onBack} className="h-9 w-9 shrink-0 rounded-full border border-zinc-200 bg-white shadow-sm hover:bg-zinc-50 hover:border-zinc-300 transition-all">
+                <ArrowLeft className="h-4 w-4 text-zinc-600" />
               </Button>
-              <div className="space-y-1.5">
-                <h2 className="text-2xl md:text-3xl font-extrabold text-zinc-900 tracking-tight leading-tight">{job.title}</h2>
-                <div className="flex flex-wrap items-center gap-y-2 gap-x-4">
+              <div className="min-w-0 space-y-1">
+                <h2 className="text-lg md:text-xl font-extrabold text-zinc-900 tracking-tight leading-tight truncate">{job.title}</h2>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 font-medium">
                   {clientLabel && (
-                    <button onClick={() => setClientOpen(true)} className="flex items-center gap-2 text-blue-600 hover:text-blue-700 font-bold transition-all bg-blue-50/50 hover:bg-blue-50 px-3 py-1.5 rounded-lg text-sm border border-blue-100/50 shadow-sm">
-                      {client?.logo_url ? (<img src={client.logo_url} alt="" className="h-4 w-4 rounded-sm object-contain" />) : (<Building2 className="h-4 w-4" />)}
+                    <button onClick={() => setClientOpen(true)} className="flex items-center gap-1.5 text-blue-600 hover:text-blue-700 font-bold">
+                      {client?.logo_url ? (<img src={client.logo_url} alt="" className="h-3.5 w-3.5 rounded-sm object-contain" />) : (<Building2 className="h-3.5 w-3.5" />)}
                       {clientLabel}
                     </button>
                   )}
-                  <div className="flex items-center gap-1.5 text-zinc-500 text-sm font-medium"><MapPin className="h-4 w-4 text-zinc-400" />{job.location}</div>
-                  <div className="flex items-center gap-1.5 text-zinc-500 text-sm font-medium"><Building2 className="h-4 w-4 text-zinc-400" />{job.industry || "General"}</div>
+                  <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5 text-zinc-400" />{job.location}</span>
+                  <span className="flex items-center gap-1"><Building2 className="h-3.5 w-3.5 text-zinc-400" />{job.industry || "General"}</span>
+                  <span className="flex items-center gap-1 text-zinc-400"><Clock className="h-3.5 w-3.5" />{formatDistanceToNow(new Date(job.created_at), { addSuffix: true })}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge className={`px-2 py-0.5 text-[10px] font-bold tracking-wide rounded-full ${job.status === 'open' ? 'bg-emerald-500 text-white' : 'bg-zinc-500 text-white'}`}>{job.status.toUpperCase()}</Badge>
+                  {job.employment_type && <Badge variant="outline" className="bg-white text-zinc-600 border-zinc-200 px-2 py-0.5 text-[10px] font-bold tracking-wide rounded-full">{String(job.employment_type).replace(/_/g, " ").toUpperCase()}</Badge>}
+                  {job.is_external_link && <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 px-2 py-0.5 text-[10px] font-bold tracking-wide rounded-full">EXTERNAL</Badge>}
+                  {job.source && <Badge variant="outline" className="bg-indigo-50 text-indigo-700 border-indigo-200 px-2 py-0.5 text-[10px] font-bold tracking-wide rounded-full">{job.source.toUpperCase()}</Badge>}
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-9 px-3 border-zinc-200 shadow-sm bg-white hover:bg-zinc-50 font-bold text-zinc-700 rounded-xl text-xs gap-1.5">
-                    Actions <ChevronDown className="h-3.5 w-3.5" />
+                  <Button variant="outline" size="sm" className="h-8 px-2.5 border-zinc-200 shadow-sm bg-white hover:bg-zinc-50 font-bold text-zinc-700 rounded-lg text-xs gap-1">
+                    Actions <ChevronDown className="h-3 w-3" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
@@ -378,21 +385,10 @@ export function JobDetails({ job, onBack, initialTab, initialStage, initialCallS
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <a href={publicApplyUrl} target="_blank" rel="noopener noreferrer" className="h-9 px-3 flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold transition-all shadow-md">
-                <ExternalLink className="h-3.5 w-3.5" />Public Page
+              <a href={publicApplyUrl} target="_blank" rel="noopener noreferrer" className="h-8 px-2.5 flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg text-xs font-bold transition-all shadow-md">
+                <ExternalLink className="h-3 w-3" />Public Page
               </a>
             </div>
-          </div>
-        </div>
-        <div className="px-6 py-4 bg-zinc-50/50 border-t border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge className={`px-3 py-1 text-xs font-bold tracking-wide rounded-full ${job.status === 'open' ? 'bg-emerald-500 text-white' : 'bg-zinc-500 text-white'}`}>{job.status.toUpperCase()}</Badge>
-            {job.employment_type && <Badge variant="outline" className="bg-white text-zinc-600 border-zinc-200 px-3 py-1 text-xs font-bold tracking-wide rounded-full">{String(job.employment_type).replace(/_/g, " ").toUpperCase()}</Badge>}
-            {job.is_external_link && <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 px-3 py-1 text-xs font-bold tracking-wide rounded-full">EXTERNAL</Badge>}
-            {job.source && <Badge variant="outline" className="bg-indigo-50 text-indigo-700 border-indigo-200 px-3 py-1 text-xs font-bold tracking-wide rounded-full">{job.source.toUpperCase()}</Badge>}
-          </div>
-          <div className="text-xs text-zinc-400 font-bold flex items-center gap-2 uppercase tracking-tight">
-            <Clock className="h-3.5 w-3.5" />Posted {formatDistanceToNow(new Date(job.created_at), { addSuffix: true })}
           </div>
         </div>
       </div>
@@ -410,10 +406,10 @@ export function JobDetails({ job, onBack, initialTab, initialStage, initialCallS
       />
 
       {/* Tab bar */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-white rounded-2xl border border-zinc-200 shadow-sm overflow-x-auto no-scrollbar">
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-x-auto no-scrollbar">
         <button
           type="button"
-          className={`px-5 py-2.5 rounded-xl text-xs font-bold tracking-wide transition-all whitespace-nowrap ${
+          className={`px-4 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all whitespace-nowrap ${
             activeTab === PRIMARY_TAB.id
               ? "bg-zinc-900 text-white shadow-md"
               : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50"
@@ -422,13 +418,13 @@ export function JobDetails({ job, onBack, initialTab, initialStage, initialCallS
         >
           {PRIMARY_TAB.label} ({applications.length})
         </button>
-        <div className="h-6 w-px bg-zinc-200 mx-1 hidden sm:block" />
+        <div className="h-4 w-px bg-zinc-200 mx-1 hidden sm:block" />
         {SECONDARY_TABS.map((tab) => {
           const active = activeTab === tab.id
           return (
             <button
               key={tab.id}
-              className={`px-5 py-2.5 rounded-xl text-xs font-bold tracking-wide transition-all whitespace-nowrap ${
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all whitespace-nowrap ${
                 active
                   ? "bg-zinc-900 text-white shadow-md"
                   : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50"
