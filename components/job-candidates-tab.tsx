@@ -1458,25 +1458,6 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
     }
   }
 
-  /** Schedule a screening call for a candidate at a chosen time. */
-  const scheduleCallCandidate = async (candidateId: string, scheduledAtISO: string, timezone: string) => {
-    const participantId = participantIdByCandidate[candidateId]
-    if (!participantId) { toast({ title: "No screening record", description: "Send a WhatsApp nudge first, then schedule.", variant: "destructive" }); throw new Error("No screening record") }
-    try {
-      const res = await fetch("/api/phone-screening/schedule", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ participantId, scheduledAt: scheduledAtISO, timezone }),
-      })
-      const data = await readHrActionResponse<any>(res, "Failed to schedule call")
-      toast({ title: "Call scheduled", description: `Scheduled for ${new Date(scheduledAtISO).toLocaleString()}` })
-      fetchParticipants(); onRefresh()
-      return data
-    } catch (err: any) {
-      toast(failureToast(err, "Could not schedule the call"))
-      throw err
-    }
-  }
-
   // Re-poll the telephony provider for one participant so HR sees the real
   // outcome instead of waiting on a webhook (or a stale "awaiting" badge).
   const [verifyCandidate, setVerifyCandidate] = useState<string | null>(null)
