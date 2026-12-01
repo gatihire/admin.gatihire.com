@@ -64,7 +64,9 @@ Existing matches are never overwritten by this pass.
 ## Endpoints
 
 - `GET /api/jobs/[id]/auto-nudge?minScore=70` — dry run. Returns eligible count,
-  no-phone count, already-contacted count and the top 20 names. Requires
+  no-phone count, already-contacted count, the top 20 names, `matchCount`
+  (persisted match rows; 0 means matching never ran), and `bestPercent` (the
+  job's highest score regardless of the threshold). Requires
   `jobs.view`-equivalent staff auth.
 - `POST /api/jobs/[id]/auto-nudge` — enqueue a run. Body:
   `{ "minScore"?: number, "inline"?: boolean, "force"?: boolean }`.
@@ -94,7 +96,15 @@ message. `jobs.auto_nudge_summary` holds the last run:
 `runClaimAt` is the in-progress lock. It expires after three minutes, so a
 crashed run cannot block the job forever.
 
-## Known scoring limitation
+## Staff UI
+
+The **Matches** tab shows an auto-nudge strip under the matching banner:
+how many candidates are currently at the threshold and not yet messaged, how
+many lack a phone or were already contacted, the job's best score, the last run
+and any errors. The picker on the right changes the bar **for one manual run
+only** (confirmed before sending); the automatic rule always uses
+`JOB_AUTO_NUDGE_MIN_SCORE`. **Send now** re-runs the automatic job without
+waiting for a job-open event.
 
 The match formula is Role 35 + Skills 30 + Experience 20 + Location 15. Niche
 logistics jobs often list very specific must-have skills that candidate skill
