@@ -638,6 +638,9 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
   // Last HR action per candidate. Toasts vanish; this line stays on the card
   // with the exact IST time and result written by the server.
   const [lastHrActions, setLastHrActions] = useState<Record<string, HrActionResult>>({})
+  // Remember the last nudge so HR can always see WHO was nudged and WHAT happened,
+  // even after the page reloads / re-fetches. Toasts vanish.
+  const [lastNudge, setLastNudge] = useState<{ name: string; sent: boolean; message: string; at: Date } | null>(null)
   const [callingStarted, setCallingStarted] = useState(false)
   const [bulkStage, setBulkStage] = useState("ai_screen")
   const [bulkBusy, setBulkBusy] = useState(false)
@@ -1412,17 +1415,31 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
       })
       const data = await readHrActionResponse<any>(res, "Failed to send WhatsApp")
       const errors = [...(Array.isArray(data.errors) ? data.errors : []), ...(Array.isArray(data.renudgeErrors) ? data.renudgeErrors : [])]
-      if (errors.length > 0 && (data.nudgeSent || 0) === 0 && (data.callsTriggered || 0) === 0) {
+      const sent = Number(data.nudgeSent || 0) > 0 || Number(data.callsTriggered || 0) > 0 || Number(data.sent || 0) > 0
+      if (!sent && errors.length > 0) {
         throw new HrActionError(res.status, { error: String(errors[0]) }, "Failed to send WhatsApp")
       }
+      const action = (data.actions || [])[0] as HrActionResult | undefined
+      const candidateName = (app?.candidates as any)?.name || "Candidate"
       // Show the server-written note: it carries the exact IST time and result,
       // so HR sees "Nudged at 26 Nov, 5:42 PM IST — sent" rather than a bare success.
-      const action = (data.actions || [])[0] as HrActionResult | undefined
-      toast(actionToast("nudge", action, "WhatsApp nudge sent"))
+      // AND say WHO was nudged and WHAT happened, including when nothing was sent.
+      if (sent) {
+        toast(actionToast("nudge", action, `WhatsApp nudge sent to ${candidateName}`))
+      } else {
+        toast({
+          title: `No nudge sent to ${candidateName}`,
+          description: errors[0] ? String(errors[0]) : (data.message || "No eligible message was sent (no phone, already contacted, or no template)."),
+          variant: "destructive",
+        })
+      }
+      setLastNudge({ name: candidateName, sent, message: sent ? `Nudged ${candidateName}` : `No nudge sent to ${candidateName}`, at: new Date() })
       if (action) setLastHrActions((prev) => ({ ...prev, [candidateId]: action }))
       fetchParticipants()
       onRefresh()
     } catch (err: any) {
+      const candidateName = (app?.candidates as any)?.name || "Candidate"
+      setLastNudge({ name: candidateName, sent: false, message: `No nudge sent to ${candidateName}`, at: new Date() })
       if (err instanceof HrActionError && err.data?.code === "NO_PHONE") {
         const names: string[] = Array.isArray(err.data.skippedNoPhone) ? err.data.skippedNoPhone : []
         toast({
