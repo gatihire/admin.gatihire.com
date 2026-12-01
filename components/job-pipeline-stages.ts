@@ -36,6 +36,10 @@ export interface PipelineColumn {
   accent: string
   /** Tailwind classes for the accent dot / count pill. */
   dot: string
+  /** Solid chip class used by the List stage bar and stage menus. */
+  chip: string
+  /** Soft tint used by List chips, counts and secondary badges. */
+  soft: string
   /** What the recruiter is doing in this column, in plain words. */
   hint: string
   /** Terminal columns are collapsed by default — they are history, not work. */
@@ -57,6 +61,8 @@ export const PIPELINE_COLUMNS: PipelineColumn[] = [
     short: "Applied",
     accent: "bg-blue-500",
     dot: "bg-blue-500",
+    chip: "bg-blue-600",
+    soft: "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-900",
     hint: "New applications. Start the AI screen or move them on.",
   },
   {
@@ -65,6 +71,8 @@ export const PIPELINE_COLUMNS: PipelineColumn[] = [
     short: "AI Screen",
     accent: "bg-indigo-500",
     dot: "bg-indigo-500",
+    chip: "bg-indigo-600",
+    soft: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-900",
     hint: "Screening calls. Watch for calls that need another attempt.",
   },
   {
@@ -73,6 +81,8 @@ export const PIPELINE_COLUMNS: PipelineColumn[] = [
     short: "HR Review",
     accent: "bg-violet-500",
     dot: "bg-violet-500",
+    chip: "bg-violet-600",
+    soft: "bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-900",
     hint: "A human has taken over. Decide: shortlist or not.",
   },
   {
@@ -81,6 +91,8 @@ export const PIPELINE_COLUMNS: PipelineColumn[] = [
     short: "Shortlist",
     accent: "bg-purple-500",
     dot: "bg-purple-500",
+    chip: "bg-purple-600",
+    soft: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-900",
     hint: "Ready to send to the client.",
   },
   {
@@ -89,6 +101,8 @@ export const PIPELINE_COLUMNS: PipelineColumn[] = [
     short: "Client",
     accent: "bg-cyan-500",
     dot: "bg-cyan-500",
+    chip: "bg-cyan-600",
+    soft: "bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300 dark:border-cyan-900",
     hint: "Sent to the client. Waiting on their decision.",
   },
   {
@@ -97,6 +111,8 @@ export const PIPELINE_COLUMNS: PipelineColumn[] = [
     short: "Interview",
     accent: "bg-teal-500",
     dot: "bg-teal-500",
+    chip: "bg-teal-600",
+    soft: "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-900",
     hint: "Interviewing. Track rounds and outcomes.",
   },
   {
@@ -105,6 +121,8 @@ export const PIPELINE_COLUMNS: PipelineColumn[] = [
     short: "Offer",
     accent: "bg-green-500",
     dot: "bg-green-500",
+    chip: "bg-green-600",
+    soft: "bg-green-50 text-green-700 border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-900",
     hint: "Offer out. Confirm or close.",
   },
   {
@@ -113,6 +131,8 @@ export const PIPELINE_COLUMNS: PipelineColumn[] = [
     short: "Hired",
     accent: "bg-emerald-600",
     dot: "bg-emerald-600",
+    chip: "bg-emerald-600",
+    soft: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900",
     hint: "Won.",
     terminal: true,
   },
@@ -167,6 +187,58 @@ export function stageLabelSafe(status: string): string {
   if (col) return col.label
   if (status === "rejected") return "Rejected"
   return (status || "").replace(/_/g, " ") || "Unknown"
+}
+
+/**
+ * Every stage a candidate can be moved to, including Rejected.
+ *
+ * The List view used to keep its own 7-stage list while the board used the
+ * 8-column model above. The two drifted: HR Review and Client Review existed
+ * in the data and on the board but could not be selected from a List card,
+ * and a row already in HR Review rendered a BLANK status control because its
+ * value matched no option. One list, derived from the same model, cannot
+ * drift again.
+ */
+export type StageSelection = PipelineStageId | "rejected"
+
+export interface StageOption {
+  id: StageSelection
+  label: string
+  chip: string
+  soft: string
+}
+
+export const STAGE_SELECT_OPTIONS: ReadonlyArray<StageOption> = [
+  ...PIPELINE_COLUMNS.map((c) => ({
+    id: c.id,
+    label: c.label,
+    chip: c.chip,
+    soft: c.soft,
+  })),
+  {
+    id: "rejected",
+    label: "Rejected",
+    chip: "bg-rose-600",
+    soft: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-900",
+  },
+]
+
+/** The stage value a status control should display. Legacy names resolve. */
+export function resolveStageValue(rawStatus: string): StageSelection {
+  return resolveStage(rawStatus) ?? "rejected"
+}
+
+/** Solid chip class for any stage, including rejected. */
+export function stageChip(status: string): string {
+  return STAGE_SELECT_OPTIONS.find((s) => s.id === status)?.chip ?? "bg-zinc-500"
+}
+
+/** Soft tint class for any stage, including rejected. */
+export function stageSoft(status: string): string {
+  return (
+    STAGE_SELECT_OPTIONS.find((s) => s.id === status)?.soft ??
+    "bg-zinc-50 text-zinc-700 border-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700"
+  )
 }
 
 /**

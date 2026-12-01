@@ -4,19 +4,25 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
   KeyboardSensor,
+  MeasuringStrategy,
+  PointerSensor,
+  closestCorners,
+  pointerWithin,
+  useDroppable,
   useSensor,
   useSensors,
-  closestCorners,
-  type DragStartEvent,
+  type CollisionDetection,
   type DragEndEvent,
-  type DragOverEvent,
-  useDroppable,
+  type DragStartEvent,
 } from "@dnd-kit/core"
-import { Archive, ChevronDown, ChevronUp, UserX } from "lucide-react"
+import { Archive, ChevronDown, ChevronRight, ChevronUp, Inbox, UserX } from "lucide-react"
 import { PipelineCard, type PipelineCardData } from "./job-pipeline-card"
-import { PIPELINE_COLUMNS, type PipelineStageId } from "./job-pipeline-stages"
+import {
+  PIPELINE_COLUMNS,
+  type PipelineStageId,
+  type StageSelection,
+} from "./job-pipeline-stages"
 
 /**
  * How many cards a column shows before it collapses into a "show more".
@@ -32,23 +38,19 @@ const COLUMN_PAGE_SIZE = 25
  *
  * WHY A KANBAN
  *
- * The pipeline was a single vertical list of very tall cards with a row of
- * stage chips above it that FILTERED the list. To answer "how many people
- * are at each stage" you had to click through seven chips one at a time. To
- * answer "who is stuck" you had to read every card. Neither is a pipeline.
- *
  * A kanban shows the SHAPE of the pipeline at a glance: which stage is
  * backed up, which stage is empty, where candidates are piling up.
  *
  * DESIGN RULES
  *
- *  - One card = one candidate. Six lines maximum.
+ *  - One card = one candidate. Three lines maximum.
  *  - ONE status pill per card, saying the most urgent thing about them.
- *  - Drag a card to move stages. The drop goes through the same
- *    confirmation path as the old stage dropdown, so a drag into Rejected
- *    still asks for a reason.
- *  - Click a card to open the detail modal. Nothing else on the card is
- *    a button — a card with nine buttons is a wall, not a card.
+ *  - The WHOLE CARD is draggable (not a 6px dot that appears on hover).
+ *  - Every card has a "Move to…" menu, so a status change never requires a
+ *    drag. Both paths go through the same confirmation rules, so a move into
+ *    Rejected still asks for a reason.
+ *  - Click a card to open the detail modal. The click is suppressed if the
+ *    pointer travelled far enough to be a drag.
  */
 
 export type PipelineViewMode = "board" | "list"
@@ -59,8 +61,8 @@ export interface PipelineKanbanProps {
   allCards?: PipelineCardData[]
   onOpen: (applicationId: string) => void
   onToggleSelect: (applicationId: string) => void
-  /** Fired when a card is dropped on a different stage. */
-  onMoveStage: (applicationId: string, toStage: PipelineStageId | "rejected") => void
+  /** Fired when a card is dropped on (or moved to) a different stage. */
+  onMoveStage: (applicationId: string, toStage: StageSelection) => void
   selectedIds: Set<string>
   /** Shown when there is nothing to show. */
   emptyState?: React.ReactNode
@@ -85,6 +87,19 @@ export interface PipelineKanbanProps {
   focusStage?: string | null
 }
 
+/**
+ * Prefer the column under the pointer, then fall back to the nearest corner.
+ *
+ * `closestCorners` alone made a drop near a column edge land on the
+ * neighbouring column. `pointerWithin` is exact, but returns nothing when
+ * the pointer is over a card's drag overlay (which is not droppable), so we
+ * fall back to closest-corners rather than failing the drop.
+ */
+const collisionDetection: CollisionDetection = (args) => {
+  const within = pointerWithin(args)
+  return within.length > 0 ? within : closestCorners(args)
+}
+
 function Column({
   stage,
   cards,
@@ -92,6 +107,7 @@ function Column({
   selectedIds,
   onOpen,
   onToggleSelect,
+  onMoveStage,
   focused,
 }: {
   stage: (typeof PIPELINE_COLUMNS)[number]
@@ -101,11 +117,15 @@ function Column({
   selectedIds: Set<string>
   onOpen: (id: string) => void
   onToggleSelect: (id: string) => void
+  onMoveStage: (id: string, to: StageSelection) => void
   focused: boolean
 }) {
+  // The whole column is the drop target, including the header. Making only
+  // the body droppable meant dropping on the header silently did nothing.
   const { setNodeRef, isOver } = useDroppable({ id: stage.id })
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [expanded, setExpanded] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
 
   useEffect(() => {
     if (!focused) return
@@ -116,19 +136,33 @@ function Column({
   // seven off the screen.
   const visible = expanded ? cards : cards.slice(0, COLUMN_PAGE_SIZE)
   const hidden = cards.length - visible.length
+  const filteredOut = Math.max(0, total - cards.length)
 
   return (
-    <div ref={scrollRef} className="flex h-[calc(100vh-16rem)] min-h-[420px] w-[280px] shrink-0 flex-col">
-      {/* Header: name + count. The hint is a tooltip, not permanent text —
-          the board has to stay scannable, not a wall of explanation. */}
-      <div className="mb-2 flex items-center gap-2 px-0.5">
+    <div
+      ref={(node) => {
+        scrollRef.current = node
+        setNodeRef(node)
+      }}
+      className={`flex w-[258px] shrink-0 snap-start flex-col transition-opacity ${
+        collapsed ? "" : "h-[calc(100vh-17rem)] min-h-[360px]"
+      }`}
+    >
+      {/* Header: name + count + collapse. The hint is a tooltip, not
+          permanent text — the board has to stay scannable, not a wall of
+          explanation. */}
+      <div className="mb-1.5 flex items-center gap-1.5 px-0.5">
         <span className={`h-2 w-2 shrink-0 rounded-full ${stage.dot}`} />
-        <span className="truncate text-xs font-semibold text-zinc-700 dark:text-zinc-200">{stage.label}</span>
+        <span
+          className="truncate text-[11px] font-bold uppercase tracking-wide text-zinc-600 dark:text-zinc-300"
+          title={stage.hint}
+        >
+          {stage.label}
+        </span>
         {/*
           The count is the size of the STAGE, not the number of cards
-          currently visible. It used to show the filtered count, so with a
-          search box open the board said "3, 1, 0" — and the whole point of
-          a kanban is answering "which stage is backed up".
+          currently visible. A board whose counts move when you type in a
+          search box cannot tell you which stage is backed up.
         */}
         <span
           className="rounded bg-zinc-100 px-1.5 py-px text-[10px] font-bold tabular-nums text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"
@@ -141,50 +175,76 @@ function Column({
             focused
           </span>
         )}
+        <button
+          type="button"
+          onClick={() => setCollapsed((v) => !v)}
+          aria-label={collapsed ? `Expand ${stage.label}` : `Collapse ${stage.label}`}
+          className="ml-auto rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+        >
+          {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
       </div>
 
-      <div
-        ref={setNodeRef}
-        className={`flex min-h-[120px] flex-1 flex-col gap-2 overflow-y-auto rounded-xl border-2 border-dashed p-2 transition-colors ${
-          isOver
-            ? "border-blue-400 bg-blue-50/60 dark:bg-blue-950/20"
-            : "border-transparent bg-zinc-50/70 dark:bg-zinc-900/40"
-        }`}
-      >
-        {visible.map((card) => (
-          <PipelineCard
-            key={card.applicationId}
-            data={{ ...card, selected: selectedIds.has(card.applicationId) }}
-            onOpen={onOpen}
-            onToggleSelect={onToggleSelect}
-          />
-        ))}
-        {cards.length === 0 && (
-          <div className="flex flex-1 items-center justify-center py-6 text-center text-[11px] text-zinc-400 dark:text-zinc-600">
-            Empty
-          </div>
-        )}
-        {hidden > 0 && (
-          <button
-            type="button"
-            onClick={() => setExpanded(true)}
-            className="mt-1 flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white py-1.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
-          >
-            <ChevronDown className="h-3 w-3" />
-            Show {hidden} more
-          </button>
-        )}
-        {expanded && cards.length > COLUMN_PAGE_SIZE && (
-          <button
-            type="button"
-            onClick={() => setExpanded(false)}
-            className="mt-1 flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white py-1.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
-          >
-            <ChevronUp className="h-3 w-3" />
-            Collapse
-          </button>
-        )}
-      </div>
+      {!collapsed && (
+        <div
+          className={`flex min-h-[120px] flex-1 flex-col gap-1.5 overflow-y-auto rounded-xl border p-1.5 transition-colors ${
+            isOver
+              ? "border-blue-400 bg-blue-50/70 ring-2 ring-blue-300/60 dark:border-blue-600 dark:bg-blue-950/30 dark:ring-blue-800"
+              : "border-zinc-200/80 bg-zinc-50/70 dark:border-zinc-800 dark:bg-zinc-900/40"
+          }`}
+        >
+          {visible.map((card) => (
+            <PipelineCard
+              key={card.applicationId}
+              data={{ ...card, selected: selectedIds.has(card.applicationId) }}
+              onOpen={onOpen}
+              onToggleSelect={onToggleSelect}
+              onMoveStage={onMoveStage}
+            />
+          ))}
+
+          {cards.length === 0 && (
+            <div className="flex flex-1 flex-col items-center justify-center gap-1 py-6 text-center">
+              <Inbox className="h-4 w-4 text-zinc-300 dark:text-zinc-600" />
+              <p className="text-[11px] text-zinc-400 dark:text-zinc-600">Empty</p>
+              {filteredOut > 0 && (
+                <p className="text-[10px] text-zinc-400 dark:text-zinc-600">
+                  {filteredOut} hidden by filters
+                </p>
+              )}
+            </div>
+          )}
+
+          {hidden > 0 && (
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              className="mt-0.5 flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white py-1.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+            >
+              <ChevronDown className="h-3 w-3" />
+              Show {hidden} more
+            </button>
+          )}
+          {expanded && cards.length > COLUMN_PAGE_SIZE && (
+            <button
+              type="button"
+              onClick={() => setExpanded(false)}
+              className="mt-0.5 flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white py-1.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+            >
+              <ChevronUp className="h-3 w-3" />
+              Collapse
+            </button>
+          )}
+
+          {/* A filtered column still says how many are hidden, so an empty
+              looking column is never mistaken for an empty stage. */}
+          {cards.length > 0 && filteredOut > 0 && (
+            <p className="py-0.5 text-center text-[10px] text-zinc-400 dark:text-zinc-600">
+              {filteredOut} more hidden by filters
+            </p>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -201,7 +261,7 @@ function RejectZone() {
   return (
     <div
       ref={setNodeRef}
-      className={`sticky bottom-2 z-30 mt-1 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-2.5 text-xs font-medium shadow-sm backdrop-blur transition-colors ${
+      className={`sticky bottom-2 z-30 mt-2 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-2.5 text-xs font-medium shadow-sm backdrop-blur transition-colors ${
         isOver
           ? "border-rose-400 bg-rose-50 text-rose-700 dark:border-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
           : "border-zinc-200 bg-white/90 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-600"
@@ -226,6 +286,7 @@ export function PipelineKanban({
 }: PipelineKanbanProps) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [showRejected, setShowRejected] = useState(false)
+  const [hideEmpty, setHideEmpty] = useState(false)
 
   // Only focus a column that actually exists on the board.
   const focusedStage =
@@ -252,9 +313,9 @@ export function PipelineKanban({
   /**
    * The size of each stage, ignoring the filters.
    *
-   * The parent passes the UNFILTERED cards for this, because a board whose
-   * counts move when you type in a search box cannot tell you which stage
-   * is backed up — which is the one question a kanban exists to answer.
+   * A board whose counts move when you type in a search box cannot tell you
+   * which stage is backed up — which is the one question a kanban exists to
+   * answer.
    */
   const stageTotals = useMemo(() => {
     const out: Record<string, number> = {}
@@ -263,7 +324,7 @@ export function PipelineKanban({
       // `card.stage in out` — NOT `out[card.stage] ?`. The value is a
       // number, and 0 is falsy, so the truthiness test sent the first card
       // of every non-applied column to Applied and left those columns at
-      // zero. The board showed "Applied = everyone, everything else = 0".
+      // zero.
       const stage = card.stage in out ? card.stage : "applied"
       out[stage] = (out[stage] || 0) + 1
     }
@@ -271,36 +332,20 @@ export function PipelineKanban({
   }, [allCards])
 
   const activeCard = useMemo(
-    () => cards.find((c) => c.applicationId === activeId) || null,
-    [cards, activeId],
+    () => allCards.find((c) => c.applicationId === activeId) || null,
+    [allCards, activeId],
+  )
+
+  const visibleColumns = useMemo(
+    () => (hideEmpty ? PIPELINE_COLUMNS.filter((c) => (stageTotals[c.id] || 0) > 0) : PIPELINE_COLUMNS),
+    [hideEmpty, stageTotals],
   )
 
   const handleDragStart = (e: DragStartEvent) => {
     setActiveId(String(e.active.id))
   }
 
-  const handleDragOver = (e: DragOverEvent) => {
-    // We do not move the card on drag-over — the board shows where it WILL
-    // land. Moving optimistically made the card jump columns mid-drag and
-    // it was impossible to drop on the column you wanted.
-    const over = e.over?.id
-    if (over) {
-      const stage = PIPELINE_COLUMNS.find((c) => c.id === over)
-      if (stage || over === "rejected") document.body.style.cursor = "copy"
-    }
-  }
-
-  // The cursor is set to "copy" while dragging over a column. If the drag
-  // ends outside every droppable, or the page unmounts mid-drag, that
-  // cursor used to stick and the whole page kept showing a copy pointer.
-  useEffect(() => {
-    return () => {
-      document.body.style.cursor = ""
-    }
-  }, [])
-
   const handleDragEnd = (e: DragEndEvent) => {
-    document.body.style.cursor = ""
     const id = String(e.active.id)
     setActiveId(null)
     const over = e.over?.id
@@ -311,12 +356,20 @@ export function PipelineKanban({
     const target = PIPELINE_COLUMNS.find((c) => c.id === over)
     if (!target && !isReject) return
 
-    const card = cards.find((c) => c.applicationId === id)
+    const card = allCards.find((c) => c.applicationId === id) || cards.find((c) => c.applicationId === id)
     if (!card) return
     if (!isReject && card.stage === target!.id) return
 
-    onMoveStage(id, isReject ? "rejected" : target!.id)
+    onMoveStage(id, isReject ? "rejected" : (target!.id as PipelineStageId))
   }
+
+  // A card can disappear mid-drag when a live update lands. Clear the
+  // overlay rather than leaving a ghost card pinned to the cursor.
+  useEffect(() => {
+    if (activeId && !allCards.some((c) => c.applicationId === activeId) && !cards.some((c) => c.applicationId === activeId)) {
+      setActiveId(null)
+    }
+  }, [activeId, allCards, cards])
 
   if (cards.length === 0 && emptyState && rejectedCards.length === 0) {
     return <>{emptyState}</>
@@ -325,103 +378,129 @@ export function PipelineKanban({
   return (
     <div>
       <DndContext
-          sensors={sensors}
-          collisionDetection={closestCorners}
-          onDragStart={handleDragStart}
-          onDragOver={handleDragOver}
-          onDragEnd={handleDragEnd}
-          onDragCancel={() => {
-            document.body.style.cursor = ""
-            setActiveId(null)
-          }}
-        >
-          <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-4">
-            {PIPELINE_COLUMNS.map((col) => (
-              <Column
-                key={col.id}
-                stage={col}
-                cards={byStage[col.id] || []}
-                total={stageTotals[col.id] || 0}
-                selectedIds={selectedIds}
-                onOpen={onOpen}
-                onToggleSelect={onToggleSelect}
-                focused={focusedStage === col.id}
-              />
-            ))}
-          </div>
+        sensors={sensors}
+        collisionDetection={collisionDetection}
+        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+        onDragCancel={() => setActiveId(null)}
+      >
+        <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
+          <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+            {cards.length} shown across {visibleColumns.length} stage{visibleColumns.length === 1 ? "" : "s"}
+            <span className="ml-2 hidden sm:inline">Drag a card, or use the ⇄ menu on it.</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => setHideEmpty((v) => !v)}
+            aria-pressed={hideEmpty}
+            className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+              hideEmpty
+                ? "border-zinc-300 bg-zinc-900 text-white dark:border-zinc-600 dark:bg-zinc-100 dark:text-zinc-900"
+                : "border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+            }`}
+          >
+            Hide empty
+          </button>
+        </div>
 
-          {/* ── Reject drop zone ───────────────────────────────────────────
-              Rejected is not a column — but a recruiter must be able to
-              reject by dragging, not only through a dropdown. Without this
-              the code comment claiming "a drag into Rejected still asks for
-              a reason" was unreachable. */}
-          <RejectZone />
+        <div className="-mx-1 flex snap-x gap-2.5 overflow-x-auto px-1 pb-4">
+          {visibleColumns.map((col) => (
+            <Column
+              key={col.id}
+              stage={col}
+              cards={byStage[col.id] || []}
+              total={stageTotals[col.id] || 0}
+              selectedIds={selectedIds}
+              onOpen={onOpen}
+              onToggleSelect={onToggleSelect}
+              onMoveStage={onMoveStage}
+              focused={focusedStage === col.id}
+            />
+          ))}
 
-          {/* ── Rejected history ──────────────────────────────────────────
-              Not a column: rejected candidates are out of the pipeline. But
-              they are not invisible — a recruiter sometimes needs to check
-              that somebody was rejected for the right reason. */}
-          {rejectedCards.length > 0 && (
-            <div className="mt-1 rounded-xl border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-              <button
-                type="button"
-                onClick={() => setShowRejected((v) => !v)}
-                className="flex w-full items-center gap-2 text-left"
-                aria-expanded={showRejected}
-              >
-                <Archive className="h-3.5 w-3.5 text-zinc-400" />
-                <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-                  Rejected
-                </span>
-                <span className="rounded bg-zinc-100 px-1.5 py-px text-[10px] font-bold tabular-nums text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                  {rejectedCards.length}
-                </span>
-                {showRejected ? (
-                  <ChevronUp className="ml-auto h-3.5 w-3.5 text-zinc-400" />
-                ) : (
-                  <ChevronDown className="ml-auto h-3.5 w-3.5 text-zinc-400" />
-                )}
-              </button>
-
-              {showRejected && (
-                <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {rejectedCards.map((card) => (
-                    <PipelineCard
-                      key={card.applicationId}
-                      data={{ ...card, selected: selectedIds.has(card.applicationId) }}
-                      onOpen={onOpen}
-                      onToggleSelect={onToggleSelect}
-                      // A rejected card is history. Dragging it back onto a
-                      // column would silently un-reject the candidate, so
-                      // it is not draggable — reopening one is a deliberate
-                      // action, done from its own card.
-                      draggable={false}
-                    />
-                  ))}
-                </div>
-              )}
+          {visibleColumns.length === 0 && (
+            <div className="flex h-40 flex-1 items-center justify-center rounded-xl border border-dashed border-zinc-200 text-xs text-zinc-400 dark:border-zinc-800">
+              Every stage is empty.
             </div>
           )}
+        </div>
 
-          {/* The card that follows the cursor. */}
-          <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
-            {activeCard ? (
-              <div className="w-[256px] rotate-2 cursor-grabbing rounded-xl border border-blue-400 bg-white p-2.5 shadow-2xl dark:bg-zinc-900">
-                <div className="flex items-center gap-1.5">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900 text-[10px] font-bold text-white dark:bg-zinc-700">
-                    {(activeCard.name || "?").trim().slice(0, 2).toUpperCase()}
-                  </span>
-                  <span className="truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-50">
-                    {activeCard.name}
-                  </span>
-                </div>
-                <p className="mt-1 truncate pl-[30px] text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {activeCard.role}
-                </p>
+        {/* ── Reject drop zone ───────────────────────────────────────────
+            Rejected is not a column — but a recruiter must be able to
+            reject by dragging, not only through a dropdown. */}
+        <RejectZone />
+
+        {/* ── Rejected history ──────────────────────────────────────────
+            Not a column: rejected candidates are out of the pipeline. But
+            they are not invisible — a recruiter sometimes needs to check
+            that somebody was rejected for the right reason. */}
+        {rejectedCards.length > 0 && (
+          <div className="mt-1 rounded-xl border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
+            <button
+              type="button"
+              onClick={() => setShowRejected((v) => !v)}
+              className="flex w-full items-center gap-2 text-left"
+              aria-expanded={showRejected}
+            >
+              <Archive className="h-3.5 w-3.5 text-zinc-400" />
+              <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                Rejected
+              </span>
+              <span className="rounded bg-zinc-100 px-1.5 py-px text-[10px] font-bold tabular-nums text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                {rejectedCards.length}
+              </span>
+              {showRejected ? (
+                <ChevronUp className="ml-auto h-3.5 w-3.5 text-zinc-400" />
+              ) : (
+                <ChevronDown className="ml-auto h-3.5 w-3.5 text-zinc-400" />
+              )}
+            </button>
+
+            {showRejected && (
+              <div className="mt-2 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {rejectedCards.map((card) => (
+                  <PipelineCard
+                    key={card.applicationId}
+                    data={{ ...card, selected: selectedIds.has(card.applicationId) }}
+                    onOpen={onOpen}
+                    onToggleSelect={onToggleSelect}
+                    // A rejected card is history. Dragging it back onto a
+                    // column would silently un-reject the candidate, so it
+                    // is not draggable — reopening one is a deliberate
+                    // action, done from its own card.
+                    draggable={false}
+                  />
+                ))}
               </div>
-            ) : null}
-          </DragOverlay>
-        </DndContext>
+            )}
+          </div>
+        )}
+
+        {/* The card that follows the cursor. */}
+        <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
+          {activeCard ? (
+            <div className="w-[242px] rotate-1 cursor-grabbing rounded-lg border border-blue-400 bg-white p-2 shadow-2xl dark:bg-zinc-900">
+              <div className="flex items-center gap-1.5">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900 text-[10px] font-bold text-white dark:bg-zinc-700">
+                  {(activeCard.name || "?").trim().slice(0, 2).toUpperCase()}
+                </span>
+                <span className="truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-50">
+                  {activeCard.name}
+                </span>
+                {activeCard.fitScore != null && (
+                  <span className="ml-auto shrink-0 rounded bg-emerald-500/10 px-1.5 py-px text-[10px] font-bold tabular-nums text-emerald-700">
+                    {activeCard.fitScore}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 truncate pl-[30px] text-[11px] text-zinc-500 dark:text-zinc-400">
+                {activeCard.role || "—"}
+              </p>
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
     </div>
   )
 }

@@ -21,11 +21,13 @@ import { PipelineKanban, type PipelineViewMode } from "./job-pipeline-kanban"
 import { PipelineDetailModal, type PipelineDetailData } from "./job-pipeline-detail-modal"
 import { deriveCardStatus, type PipelineCardData } from "./job-pipeline-card"
 import {
-  PIPELINE_COLUMNS,
+  STAGE_SELECT_OPTIONS,
   resolveStage,
+  resolveStageValue,
   stageLabelSafe,
   stageNeedsConfirmation,
   type PipelineStageId,
+  type StageSelection,
 } from "./job-pipeline-stages"
 import { CandidateActivityTimeline } from "./candidate-activity-timeline"
 import { CandidateTimeline } from "./candidate-timeline"
@@ -160,15 +162,23 @@ export interface CandidatesTabProps {
   onOpenFullProfile?: (candidate: any, application?: Application, participant?: any, aiInfo?: { recommendation?: string; score?: number }, fitScore?: number | null) => void
 }
 
-const STATUS_COLUMNS = [
-  { id: "applied", label: "Applied", color: "bg-blue-600", lightColor: "bg-blue-50 text-blue-600" },
-  { id: "ai_screen", label: "AI Screen", color: "bg-indigo-600", lightColor: "bg-indigo-50 text-indigo-600" },
-  { id: "shortlist", label: "Shortlist", color: "bg-purple-600", lightColor: "bg-purple-50 text-purple-600" },
-  { id: "interview", label: "Interview", color: "bg-cyan-600", lightColor: "bg-cyan-50 text-cyan-700" },
-  { id: "offer", label: "Offer", color: "bg-green-600", lightColor: "bg-green-50 text-green-600" },
-  { id: "hired", label: "Hired", color: "bg-emerald-600", lightColor: "bg-emerald-50 text-emerald-600" },
-  { id: "rejected", label: "Rejected", color: "bg-red-600", lightColor: "bg-red-50 text-red-600" },
-]
+/**
+ * The List view's stage bar.
+ *
+ * Derived from the ONE stage model the board uses. The old local list had
+ * 7 stages — no HR Review, no Client Review — so candidates in those
+ * stages could not be filtered, and a row already in HR Review rendered a
+ * blank status control because its value matched no option.
+ *
+ * Rejected is included at the end: it is a real destination for a List
+ * card, even though it is not a board column.
+ */
+const STAGE_COLUMNS = STAGE_SELECT_OPTIONS.map((option) => ({
+  id: option.id,
+  label: option.label,
+  color: option.chip,
+  soft: option.soft,
+}))
 
 // The old "Pending / Waiting / Engaged / Calling / Done / Failed" chips are gone:
 // they were derived from wall-clock time and from statuses the provider had not
@@ -271,7 +281,9 @@ function interviewSubSection(entry: InterviewEntry | undefined): string {
 const NEXT_ACTION_CONFIG: Record<string, { label: string; cta: string; icon: any; color: string; action: string } | null> = {
   applied: { label: "New application — review candidate profile", cta: "View Profile", icon: Eye, color: "bg-blue-50 border-blue-200 text-blue-800", action: "view_profile" },
   ai_screen: { label: "Screening complete — review call results and AI verdict", cta: "View Results", icon: CheckCircle, color: "bg-indigo-50 border-indigo-200 text-indigo-800", action: "view_results" },
+  hr_review: { label: "HR review — a human has taken over. Decide shortlist or reject.", cta: "Review Results", icon: ShieldCheck, color: "bg-violet-50 border-violet-200 text-violet-800", action: "view_results" },
   shortlist: { label: "Shortlisted — share with client or schedule interview", cta: "Share Shortlist", icon: Send, color: "bg-purple-50 border-purple-200 text-purple-800", action: "share" },
+  client_review: { label: "Sent to the client — waiting on their decision", cta: "Awaiting client", icon: Clock, color: "bg-cyan-50 border-cyan-200 text-cyan-800", action: "" },
   interview: { label: "Interview stage — schedule or review feedback", cta: "Schedule", icon: Clock, color: "bg-cyan-50 border-cyan-200 text-cyan-800", action: "schedule" },
   offer: { label: "Offer pending — follow up with candidate", cta: "View Offer", icon: CheckCircle, color: "bg-green-50 border-green-200 text-green-800", action: "view_offer" },
   hired: null,
@@ -372,6 +384,11 @@ function buildReviewCandidate(participant: any, application: Application): Revie
 }
 
 function getActionForCard(application: Application, callStatus?: string, participant?: any): { label: string; cta: string; icon: any; color: string; action: string | null } | null {
+  // Resolve legacy stage names first. A row still on "screening" or
+  // "phone_call" is really in HR Review / AI Screen, and looking it up by
+  // its raw value fell through to `null` — so the card showed no next action
+  // at all while the board placed it in a real column.
+  const status = resolveStage(String(application.status || "applied")) ?? "rejected"
   // "Candidate said they're interested" is the one thing on this board that only
   // a person can unblock, so it outranks the status-derived action below. The
   // candidate has already been told we're passing it to the team; until someone
@@ -389,7 +406,7 @@ function getActionForCard(application: Application, callStatus?: string, partici
   const attempts = Number(participant?.call_attempts || 0)
   const atAttemptCap = attempts >= MAX_TOTAL_CALL_ATTEMPTS
 
-  if (application.status === "ai_screen" && interestNeedsApproval) {
+  if (status === "ai_screen" && interestNeedsApproval) {
     return {
       // Named "Send Call Options", not "Approve": the review modal's approve
       // books a call outright, while this only asks the candidate to choose a
@@ -405,7 +422,7 @@ function getActionForCard(application: Application, callStatus?: string, partici
   }
 
   // If there's an active call sub-status, use that for more specific action
-  if (application.status === "ai_screen" && callStatus) {
+  if (status === "ai_screen" && callStatus) {
     // DONE
     if (callStatus === "done") return { label: "Screening complete — review call results and AI verdict", cta: "View Results", icon: CheckCircle, color: "bg-emerald-50 border-emerald-200 text-emerald-800", action: "view_results" }
     
@@ -532,7 +549,21 @@ function getActionForCard(application: Application, callStatus?: string, partici
     // PENDING
     if (callStatus === "pending") return { label: "Not yet contacted — ready to start screening", cta: "Start Screening", icon: Play, color: "bg-zinc-50 border-zinc-200 text-zinc-800", action: "start_call" }
   }
-  const config = NEXT_ACTION_CONFIG[application.status]
+
+  // A candidate can be parked in HR Review before or without a screening row
+  // (moved manually from the board). "Review Results" would then dead-end in
+  // a toast, so send the recruiter to the profile instead.
+  if (status === "hr_review" && !participant) {
+    return {
+      label: "HR review — no screening recorded. Review the profile and decide.",
+      cta: "View Profile",
+      icon: Eye,
+      color: "bg-violet-50 border-violet-200 text-violet-800",
+      action: "view_profile",
+    }
+  }
+
+  const config = NEXT_ACTION_CONFIG[status]
   if (!config) return null
   return config
 }
@@ -923,7 +954,7 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
     if (activeCallSubFilter && activeCallSubFilter !== "all") setCallSubFilter(activeCallSubFilter as CallSubFilter)
   }, [activeCallSubFilter])
 
-  const handleStageChange = (appId: string, from: string, to: string, name: string) => {
+  const handleStageChange = useCallback((appId: string, from: string, to: string, name: string) => {
     // One rule, from the shared stage model — not a list hardcoded here.
     // The two lists had already drifted: the shared model wanted
     // client_review to be confirmed, the inline list did not, so a drag
@@ -937,7 +968,7 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
         console.error("Stage change failed", e)
       }
     }
-  }
+  }, [onStageChange])
 
   /**
    * Move a candidate by dropping their card on another column.
@@ -946,12 +977,12 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
    * a drag into Interview / Offer / Hired / Shortlist still asks the
    * recruiter to confirm, and a drag that matters is never silent.
    */
-  const handleKanbanMove = (appId: string, toStage: PipelineStageId | "rejected") => {
+  const handleKanbanMove = useCallback((appId: string, toStage: StageSelection) => {
     const app = applications.find((a) => a.id === appId)
     if (!app) return
     const name = (app.candidates as any)?.name || "candidate"
-    handleStageChange(appId, String(app.status || "applied"), toStage, name)
-  }
+    handleStageChange(appId, resolveStageValue(app.status), toStage, name)
+  }, [applications, handleStageChange])
 
   const confirmStageChange = () => {
     if (!pendingStageChange) return
@@ -1229,7 +1260,10 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
     stageAgeHours,
   ])
 
-  const stageCount = (stageId: string) => applications.filter((a) => resolveStage(a.status) === stageId).length
+  const stageCount = (stageId: string) =>
+    applications.filter((a) =>
+      stageId === "rejected" ? a.status === "rejected" : resolveStage(a.status) === stageId,
+    ).length
   const totalFilteredCount = filtered.length
   const interviewApps = activeStage === "interview" ? applications.filter((a) => resolveStage(a.status) === "interview") : []
   const interviewAppCount = interviewApps.length
@@ -1465,7 +1499,7 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
       <div className="space-y-4">
         {/* Mini-kanban skeleton */}
         <div className="flex items-center gap-3 p-4 bg-white rounded-2xl border border-zinc-200">
-          {STATUS_COLUMNS.map((_, i) => (
+          {STAGE_COLUMNS.map((_, i) => (
             <div key={i} className="flex items-center gap-2">
               <Skeleton className="h-6 w-16 rounded-lg" />
               <Skeleton className="h-5 w-5 rounded-md" />
@@ -1671,21 +1705,24 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
               {applications.length}
             </span>
           </button>
-          {STATUS_COLUMNS.map((col) => {
+          {STAGE_COLUMNS.map((col) => {
             const count = stageCount(col.id)
             const active = activeStage === col.id
             return (
               <button
                 key={col.id}
                 onClick={() => onStageSelect(active ? "all" : col.id)}
-                className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
+                title={`${col.label} — ${count} candidate${count === 1 ? "" : "s"}`}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                   active
-                    ? `${col.color} text-white shadow-md`
-                    : count > 0 ? "bg-zinc-50 text-zinc-700 hover:bg-zinc-100 border border-zinc-200" : "text-zinc-400"
+                    ? `${col.color} text-white shadow-sm`
+                    : count > 0
+                      ? "bg-zinc-50 text-zinc-700 hover:bg-zinc-100 border border-zinc-200"
+                      : "text-zinc-400 border border-transparent hover:bg-zinc-50"
                 }`}
               >
                 <span>{col.label}</span>
-                <span className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-bold ${
+                <span className={`inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded text-[10px] font-bold ${
                   active ? "bg-white/20 text-white" : count > 0 ? "bg-zinc-200/80 text-zinc-600" : "bg-zinc-100 text-zinc-400"
                 }`}>
                   {count}
@@ -1907,10 +1944,9 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
                   <Select value={bulkStage} onValueChange={setBulkStage}>
                     <SelectTrigger className="h-8 w-40 text-xs bg-white"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="ai_screen">AI Screen</SelectItem>
-                      <SelectItem value="shortlist">Shortlist</SelectItem>
-                      <SelectItem value="interview">Interview</SelectItem>
-                      <SelectItem value="applied">Applied</SelectItem>
+                      {STAGE_SELECT_OPTIONS.filter((stage) => stage.id !== "rejected").map((stage) => (
+                        <SelectItem key={stage.id} value={stage.id}>{stage.label}</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                   <Tooltip>
@@ -2258,7 +2294,7 @@ function CandidateCard({ application, jobId, callStatus, participant, aiInfo, cl
   // amber "AI flagged" treatment so the two are never confused: amber means the
   // bot is unsure, this means the human is the next step.
   const repliedWaiting = useMemo(() => {
-    if (application.status !== "ai_screen") return false
+    if (resolveStage(String(application.status || "applied")) !== "ai_screen") return false
     if (callStatus === "replied") return true
     if (!participant) return false
     if (participant?.screening_context?.interestNeedsApproval === true) return true
@@ -2616,7 +2652,7 @@ function CandidateCard({ application, jobId, callStatus, participant, aiInfo, cl
               </Tooltip>
 
               {/* Verify with the call provider — re-poll for the real outcome */}
-              {participant && application.status === "ai_screen" && (
+              {participant && resolveStage(String(application.status || "applied")) === "ai_screen" && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
@@ -2767,19 +2803,22 @@ function CandidateCard({ application, jobId, callStatus, participant, aiInfo, cl
               {/* Spacer */}
               <div className="flex-1" />
 
-              {/* Stage selector (compact) */}
-              <Select value={application.status} onValueChange={(val) => onStageChange(application.id, application.status, val, c.name)}>
-                <SelectTrigger className="h-8 text-xs rounded-lg w-28">
+              {/* Stage selector.
+                  The value is the RESOLVED stage, not the raw status: a row
+                  still on legacy "screening" belongs in HR Review, and using
+                  the raw value made Radix render a blank trigger because no
+                  option matched. */}
+              <Select
+                value={resolveStageValue(application.status)}
+                onValueChange={(val) => onStageChange(application.id, resolveStageValue(application.status), val, c.name)}
+              >
+                <SelectTrigger className="h-8 text-xs rounded-lg w-32" title={`Stage: ${stageLabelSafe(resolveStageValue(application.status))}`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="applied">Applied</SelectItem>
-                  <SelectItem value="ai_screen">AI Screen</SelectItem>
-                  <SelectItem value="shortlist">Shortlist</SelectItem>
-                  <SelectItem value="interview">Interview</SelectItem>
-                  <SelectItem value="offer">Offer</SelectItem>
-                  <SelectItem value="hired">Hired</SelectItem>
-                  <SelectItem value="rejected">Rejected</SelectItem>
+                  {STAGE_SELECT_OPTIONS.map((stage) => (
+                    <SelectItem key={stage.id} value={stage.id}>{stage.label}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
 

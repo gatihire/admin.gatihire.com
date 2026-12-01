@@ -1,8 +1,28 @@
 "use client"
 
-import { memo } from "react"
+import { memo, useRef } from "react"
 import { useDraggable } from "@dnd-kit/core"
-import { Check, Clock, PhoneCall, PhoneOff, Sparkles, UserCheck, AlertCircle, Loader2 } from "lucide-react"
+import {
+  AlertCircle,
+  ArrowRightLeft,
+  Check,
+  Clock,
+  GripVertical,
+  Loader2,
+  PhoneCall,
+  PhoneOff,
+  Sparkles,
+  UserCheck,
+} from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { STAGE_SELECT_OPTIONS, type StageSelection } from "./job-pipeline-stages"
 import { type CallTruth } from "@/lib/call-truth"
 
 /**
@@ -93,12 +113,28 @@ function fitTone(score: number): string {
  * frame of a drag.
  */
 function cardPropsEqual(
-  prev: { data: PipelineCardData; onOpen: (id: string) => void; onToggleSelect?: (id: string) => void; draggable?: boolean },
-  next: { data: PipelineCardData; onOpen: (id: string) => void; onToggleSelect?: (id: string) => void; draggable?: boolean },
+  prev: {
+    data: PipelineCardData
+    onOpen: (id: string) => void
+    onToggleSelect?: (id: string) => void
+    onMoveStage?: (id: string, to: StageSelection) => void
+    draggable?: boolean
+    pending?: boolean
+  },
+  next: {
+    data: PipelineCardData
+    onOpen: (id: string) => void
+    onToggleSelect?: (id: string) => void
+    onMoveStage?: (id: string, to: StageSelection) => void
+    draggable?: boolean
+    pending?: boolean
+  },
 ) {
   if (prev.onOpen !== next.onOpen) return false
   if (prev.onToggleSelect !== next.onToggleSelect) return false
+  if (prev.onMoveStage !== next.onMoveStage) return false
   if (prev.draggable !== next.draggable) return false
+  if (prev.pending !== next.pending) return false
   const a = prev.data
   const b = next.data
   return (
@@ -111,6 +147,7 @@ function cardPropsEqual(
     a.selected === b.selected &&
     a.isNew === b.isNew &&
     a.clientDecision === b.clientDecision &&
+    a.stage === b.stage &&
     a.status.id === b.status.id &&
     a.status.label === b.status.label &&
     a.status.tone === b.status.tone
@@ -121,43 +158,74 @@ export const PipelineCard = memo(function PipelineCard({
   data,
   onOpen,
   onToggleSelect,
+  onMoveStage,
   draggable = true,
+  pending = false,
 }: {
   data: PipelineCardData
   onOpen: (applicationId: string) => void
   onToggleSelect?: (applicationId: string) => void
+  /** Fast stage change from the card. Rejected still asks for a reason. */
+  onMoveStage?: (applicationId: string, toStage: StageSelection) => void
   /** Some cards (rejected history) must not be draggable. */
   draggable?: boolean
+  /** A stage move is in flight; dim the card and block another drag. */
+  pending?: boolean
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: data.applicationId,
     data: { applicationId: data.applicationId, candidateId: data.candidateId },
-    disabled: !draggable,
+    disabled: !draggable || pending,
   })
 
-  // No transform on the source card: the DragOverlay is what follows the
-  // cursor. Applying the transform here as well meant the recruiter saw
-  // TWO cards — the real one translated to the pointer and the overlay on
-  // top of it.
-  const style: React.CSSProperties | undefined = undefined
+  // Distinguish a click from a drag.
+  //
+  // The whole card is now a drag surface, not just a 6px dot that appeared on
+  // hover. PointerSensor's 6px activation constraint starts a drag, but the
+  // browser still fires `click` on pointerup; without this guard every drop
+  // also opened the detail modal. We remember where the press started and
+  // ignore the click if the pointer travelled more than the activation
+  // distance.
+  const pressStart = useRef<{ x: number; y: number } | null>(null)
+
+  // Nested controls must not start a drag. The checkbox, the quick-move menu
+  // and the menu items each stop pointerdown before it reaches the card.
+  const stopPointer = (e: React.PointerEvent) => e.stopPropagation()
+  const stopKey = (e: React.KeyboardEvent) => e.stopPropagation()
+
+  const handleOpen = (e: React.MouseEvent) => {
+    const start = pressStart.current
+    pressStart.current = null
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) return
+    onOpen(data.applicationId)
+  }
 
   const initials = (data.name || "?").trim().slice(0, 2).toUpperCase()
 
   return (
     <div
       ref={setNodeRef}
-      style={style}
-      className={`group relative rounded-xl border bg-white p-2.5 text-left shadow-sm transition-shadow dark:bg-zinc-900 ${
+      {...listeners}
+      {...attributes}
+      style={{ touchAction: "none" }}
+      onPointerDownCapture={(e) => {
+        if (e.button === 0) pressStart.current = { x: e.clientX, y: e.clientY }
+      }}
+      onClick={handleOpen}
+      className={`group relative rounded-lg border bg-white p-2 text-left shadow-sm transition-[border-color,box-shadow,opacity] dark:bg-zinc-900 ${
         isDragging
-          ? "opacity-30"
-          : "border-zinc-200 hover:border-zinc-300 hover:shadow dark:border-zinc-800 dark:hover:border-zinc-700"
-      }`}
+          ? "opacity-40"
+          : pending
+            ? "border-zinc-200 opacity-60 dark:border-zinc-800"
+            : "border-zinc-200 hover:border-zinc-300 hover:shadow dark:border-zinc-800 dark:hover:border-zinc-700"
+      } ${draggable && !pending ? "cursor-grab active:cursor-grabbing" : ""}`}
     >
-      {/* Drag handle + select share the top-left corner so the card stays clean. */}
-      <div className="flex items-start gap-2">
+      <div className="flex items-start gap-1.5">
         {onToggleSelect && (
           <button
             type="button"
+            onPointerDown={stopPointer}
+            onKeyDown={stopKey}
             onClick={(e) => {
               e.stopPropagation()
               onToggleSelect(data.applicationId)
@@ -166,18 +234,22 @@ export const PipelineCard = memo(function PipelineCard({
             className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
               data.selected
                 ? "border-blue-500 bg-blue-500 text-white"
-                : "border-zinc-300 bg-white opacity-0 group-hover:opacity-100 focus:opacity-100 dark:border-zinc-600 dark:bg-zinc-800"
+                : "border-zinc-300 bg-white opacity-0 group-hover:opacity-100 focus:opacity-100 max-sm:opacity-100 dark:border-zinc-600 dark:bg-zinc-800"
             }`}
           >
             {data.selected && <Check className="h-3 w-3" strokeWidth={3} />}
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => onOpen(data.applicationId)}
-          className="min-w-0 flex-1 text-left"
-        >
+        {/*
+          Deliberately NOT a <button> and NOT given its own onClick.
+          The whole card is the click target (the root handles the click and
+          tells a press from a drag). An inner button with its own onClick
+          fired onOpen twice — once on the button, once bubbled to the card —
+          because the first call clears the press origin the second call then
+          reads as "not a drag".
+        */}
+        <div className="min-w-0 flex-1 text-left">
           {/* Row 1: name + fit score */}
           <div className="flex items-center gap-1.5">
             <span
@@ -186,7 +258,7 @@ export const PipelineCard = memo(function PipelineCard({
             >
               {initials}
             </span>
-            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-50">
+            <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-tight text-zinc-900 dark:text-zinc-50">
               {data.name}
             </span>
             {data.isNew && (
@@ -205,42 +277,81 @@ export const PipelineCard = memo(function PipelineCard({
           </div>
 
           {/* Row 2: role — the one line that says what they do */}
-          <p className="mt-1 truncate pl-[30px] text-[11px] text-zinc-500 dark:text-zinc-400">
+          <p className="mt-0.5 truncate pl-[30px] text-[11px] leading-tight text-zinc-500 dark:text-zinc-400">
             {data.role || "—"}
             {data.company ? ` · ${data.company}` : ""}
           </p>
+        </div>
 
-          {/* Row 3: the ONE status pill */}
-          <div className="mt-1.5 flex items-center gap-1.5 pl-[30px]">
-            <span
-              className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${TONE[data.status.tone]}`}
-              title={data.status.label}
-            >
-              <StatusIcon icon={data.status.icon} />
-              <span className="truncate">{data.status.label}</span>
-            </span>
-            <span className="ml-auto shrink-0 text-[10px] tabular-nums text-zinc-400" title="Time in this stage">
-              {data.ageLabel}
-            </span>
-          </div>
-        </button>
+        {/* Drag affordance + fast stage menu. Always reachable, quiet until hover. */}
+        <div className="flex shrink-0 items-center">
+          <GripVertical
+            className="hidden h-3.5 w-3.5 text-zinc-300 opacity-0 transition-opacity group-hover:opacity-100 sm:block dark:text-zinc-600"
+            aria-hidden
+          />
+          {draggable && onMoveStage && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Change stage for ${data.name}`}
+                  title="Move to another stage"
+                  onPointerDown={stopPointer}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={stopKey}
+                  className="rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-wide text-zinc-400">
+                  Move to
+                </DropdownMenuLabel>
+                {STAGE_SELECT_OPTIONS.map((option) => {
+                  const current = option.id === data.stage
+                  return (
+                    <DropdownMenuItem
+                      key={option.id}
+                      disabled={current}
+                      onSelect={() => onMoveStage(data.applicationId, option.id)}
+                      className="gap-2 text-xs"
+                    >
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${option.chip}`} />
+                      <span className="flex-1">{option.label}</span>
+                      {current && <Check className="h-3 w-3 text-zinc-400" />}
+                    </DropdownMenuItem>
+                  )
+                })}
+                <DropdownMenuSeparator />
+                <p className="px-2 py-1 text-[10px] leading-snug text-zinc-400">
+                  Shortlist, Client Review, Interview, Offer, Hired and Rejected ask for confirmation.
+                </p>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
       </div>
 
-      {/* Drag handle — a small grip in the corner, so the card body stays clickable. */}
-      {draggable && (
-        <button
-          type="button"
-          {...listeners}
-          {...attributes}
-          aria-label={`Drag ${data.name} to another stage`}
-          className="absolute right-1 top-1 cursor-grab rounded p-0.5 text-zinc-300 opacity-0 transition-opacity hover:text-zinc-500 focus:opacity-100 group-hover:opacity-100 active:cursor-grabbing dark:text-zinc-700 dark:hover:text-zinc-500"
+      {/* Row 3: the ONE status pill */}
+      <div className="mt-1 flex items-center gap-1.5 pl-[30px] pr-5">
+        <span
+          className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${TONE[data.status.tone]}`}
+          title={data.status.label}
         >
-          <svg width="10" height="10" viewBox="0 0 10 10" className="fill-current">
-            <circle cx="3" cy="2" r="1.2" /><circle cx="7" cy="2" r="1.2" />
-            <circle cx="3" cy="5" r="1.2" /><circle cx="7" cy="5" r="1.2" />
-            <circle cx="3" cy="8" r="1.2" /><circle cx="7" cy="8" r="1.2" />
-          </svg>
-        </button>
+          <StatusIcon icon={data.status.icon} />
+          <span className="truncate">{data.status.label}</span>
+        </span>
+        <span className="ml-auto shrink-0 text-[10px] tabular-nums text-zinc-400" title="Time in this stage">
+          {data.ageLabel}
+        </span>
+      </div>
+
+      {pending && (
+        <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-white/50 dark:bg-zinc-900/50">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500" />
+          <span className="sr-only">Moving {data.name}</span>
+        </span>
       )}
     </div>
   )

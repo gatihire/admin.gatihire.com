@@ -10,12 +10,25 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
   PhoneCall, Mail, MapPin, Briefcase, Clock, Sparkles, ExternalLink,
   MessageCircle, ArrowRight, UserCheck,
 } from "lucide-react"
 import { PreScreenVerdict, CollectedInfoView } from "@/components/candidate-collected-info"
 import { getCallTruth } from "@/lib/call-truth"
-import { stageLabelSafe, nextStage, PIPELINE_COLUMNS, type PipelineStageId } from "./job-pipeline-stages"
+import {
+  stageLabelSafe,
+  nextStage,
+  PIPELINE_COLUMNS,
+  STAGE_SELECT_OPTIONS,
+  type StageSelection,
+} from "./job-pipeline-stages"
 
 /**
  * The pipeline detail modal.
@@ -97,7 +110,7 @@ export function PipelineDetailModal({
   onOpenChange: (open: boolean) => void
   data: PipelineDetailData | null
   busy?: boolean
-  onMoveStage?: (toStage: PipelineStageId) => void
+  onMoveStage?: (toStage: StageSelection) => void
   onCallNow?: () => void
   onNudge?: () => void
   onViewResults?: () => void
@@ -235,6 +248,18 @@ export function PipelineDetailModal({
                 Move to {nextLabel}
                 <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
               </Button>
+            )}
+            {onMoveStage && (
+              <Select value="" onValueChange={(value) => onMoveStage(value as StageSelection)} disabled={busy}>
+                <SelectTrigger className="h-8 w-[152px] text-xs" aria-label="Move to another stage">
+                  <SelectValue placeholder="Move to any stage…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {STAGE_SELECT_OPTIONS.filter((stage) => stage.id !== data.stage).map((stage) => (
+                    <SelectItem key={stage.id} value={stage.id}>{stage.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             )}
             {onViewResults && (
               <Button size="sm" variant="outline" disabled={busy} onClick={onViewResults}>
