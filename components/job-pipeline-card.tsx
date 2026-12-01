@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useRef } from "react"
+import { memo, useRef, useState } from "react"
 import { useDraggable } from "@dnd-kit/core"
 
 // ── Card-open suppression ───────────────────────────────────────────────
@@ -61,7 +61,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { MessageCircle, Phone, Send, CalendarClock } from "lucide-react"
+import { MessageCircle, Phone, Send, CalendarClock, BarChart3 } from "lucide-react"
 import { HrExactScheduleControl } from "@/components/hr-exact-schedule-control"
 import { STAGE_SELECT_OPTIONS, type StageSelection } from "./job-pipeline-stages"
 import { type CallTruth } from "@/lib/call-truth"
@@ -166,6 +166,8 @@ function cardPropsEqual(
     onCallNow?: (candidateId: string) => void
     onNudge?: (candidateId: string) => void
     onScheduleCall?: (candidateId: string) => void
+    onViewCallResults?: (candidateId: string) => void
+    onOpenWhatsApp?: (candidateId: string) => void
     callBusy?: boolean
     nudgeBusy?: boolean
     draggable?: boolean
@@ -179,6 +181,8 @@ function cardPropsEqual(
     onCallNow?: (candidateId: string) => void
     onNudge?: (candidateId: string) => void
     onScheduleCall?: (candidateId: string) => void
+    onViewCallResults?: (candidateId: string) => void
+    onOpenWhatsApp?: (candidateId: string) => void
     callBusy?: boolean
     nudgeBusy?: boolean
     draggable?: boolean
@@ -191,6 +195,8 @@ function cardPropsEqual(
   if (prev.onCallNow !== next.onCallNow) return false
   if (prev.onNudge !== next.onNudge) return false
   if (prev.onScheduleCall !== next.onScheduleCall) return false
+  if (prev.onViewCallResults !== next.onViewCallResults) return false
+  if (prev.onOpenWhatsApp !== next.onOpenWhatsApp) return false
   if (prev.callBusy !== next.callBusy) return false
   if (prev.nudgeBusy !== next.nudgeBusy) return false
   if (prev.draggable !== next.draggable) return false
@@ -213,7 +219,8 @@ function cardPropsEqual(
     a.stage === b.stage &&
     a.status.id === b.status.id &&
     a.status.label === b.status.label &&
-    a.status.tone === b.status.tone
+    a.status.tone === b.status.tone &&
+    a.participant === b.participant
   )
 }
 
@@ -269,6 +276,7 @@ export const PipelineCard = memo(function PipelineCard({
   // ignore the click if the pointer travelled more than the activation
   // distance.
   const pressStart = useRef<{ x: number; y: number } | null>(null)
+  const [scheduleOpen, setScheduleOpen] = useState(false)
 
   // Nested controls must not start a drag. The checkbox, the quick-move menu
   // and the menu items each stop pointerdown before it reaches the card.
@@ -308,7 +316,9 @@ export const PipelineCard = memo(function PipelineCard({
             : "border-zinc-200 hover:border-zinc-300 hover:shadow dark:border-zinc-800 dark:hover:border-zinc-700"
       } ${draggable && !pending ? "cursor-grab active:cursor-grabbing" : ""}`}
     >
-      <div className="flex min-w-0 items-start gap-2">
+      {/* SECTION 1 — HEADER: checkbox · avatar · name/badges · action icons.
+          The actions are pinned to the RIGHT and cannot squeeze the identity. */}
+      <div className="flex items-start gap-2">
         {onToggleSelect && (
           <button
             type="button"
@@ -329,34 +339,19 @@ export const PipelineCard = memo(function PipelineCard({
           </button>
         )}
 
-        {/*
-          Deliberately NOT a <button> and NOT given its own onClick.
-          The whole card is the click target (the root handles the click and
-          tells a press from a drag). An inner button with its own onClick
-          fired onOpen twice — once on the button, once bubbled to the card —
-          because the first call clears the press origin the second call then
-          reads as "not a drag".
-        */}
-        <div className="min-w-0 flex-1 text-left">
-          {/* Row 1: name + location next to name + fit score */}
-          <div className="flex items-center gap-1.5">
-            <span
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-[10px] font-bold text-white dark:bg-zinc-700"
-              aria-hidden
-            >
-              {initials}
-            </span>
-            <span className="min-w-0 flex-1 break-normal text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">
+        <span
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-[10px] font-bold text-white dark:bg-zinc-700"
+          aria-hidden
+        >
+          {initials}
+        </span>
+
+        {/* identity grows; badges stay on their own line if space is tight */}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="break-normal text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">
               {data.name}
             </span>
-            {data.location && (
-              <span
-                className="hidden shrink-0 truncate rounded bg-zinc-100 px-1 py-px text-[9px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400 sm:inline"
-                title={data.location}
-              >
-                {data.location}
-              </span>
-            )}
             {data.isNew && (
               <span className="shrink-0 rounded bg-amber-100 px-1 py-px text-[9px] font-bold uppercase text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                 New
@@ -371,51 +366,33 @@ export const PipelineCard = memo(function PipelineCard({
               </span>
             )}
           </div>
-
-          {/* Row 2: current company + role */}
-          <p className="mt-1 break-normal pl-[30px] text-[12px] leading-snug text-zinc-700 dark:text-zinc-300" title={data.company || undefined}>
-            <span className="font-semibold">{data.company || "—"}</span>
-            {data.role ? <span className="text-zinc-500 dark:text-zinc-400"> · {data.role}</span> : ""}
-          </p>
-          {/* Row 3 (mobile-friendly): location + experience */}
-          {(data.location || data.experience) && (
-            <p className="mt-0.5 truncate pl-[30px] text-[10px] leading-tight text-zinc-400 dark:text-zinc-500 sm:hidden">
-              {[data.location, data.experience].filter(Boolean).join(" · ")}
-            </p>
-          )}
-          {data.experience && (
-            <p className="mt-0.5 break-normal pl-[30px] text-[11px] leading-tight text-zinc-400 dark:text-zinc-500">
-              {data.experience}
-            </p>
-          )}
         </div>
 
-        {/* Drag affordance + actions. Always reachable, quiet until hover. */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
+        {/* ACTIONS — pinned right, never shrink, in their own flex container */}
+        <div className="flex shrink-0 items-center gap-1">
           <GripVertical
             className="hidden h-3.5 w-3.5 text-zinc-300 opacity-0 transition-opacity group-hover:opacity-100 sm:block dark:text-zinc-600"
             aria-hidden
           />
 
-          {/* Nudge dropdown — call now / WhatsApp nudge / schedule call,
-              like the List. No need to open anything first. */}
+          {/* Contact dropdown — call / nudge / schedule / call results */}
           {(onCallNow || onNudge) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   aria-label={`Contact ${data.name}`}
-                  title="Call, WhatsApp nudge or schedule a call"
+                  title="Call, WhatsApp nudge, schedule or view results"
                   onPointerDown={stopPointer}
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={stopKey}
                   disabled={callBusy || nudgeBusy}
-                  className="rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-emerald-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 disabled:opacity-50 dark:hover:bg-zinc-800 dark:hover:text-emerald-300"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-emerald-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 disabled:opacity-50 dark:hover:bg-zinc-800 dark:hover:text-emerald-300"
                 >
-                  {(callBusy || nudgeBusy) ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                  {(callBusy || nudgeBusy) ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuContent align="end" className="w-52">
                 <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-wide text-zinc-400">
                   Contact
                 </DropdownMenuLabel>
@@ -437,11 +414,11 @@ export const PipelineCard = memo(function PipelineCard({
                     <MessageCircle className="h-3.5 w-3.5 text-emerald-600" /> WhatsApp nudge
                   </DropdownMenuItem>
                 )}
-                {onScheduleCall && (
+                {data.participant?.id && (
                   <DropdownMenuItem
                     className="gap-2 text-xs"
-                    disabled={callBusy}
-                    onSelect={() => { suppressCardOpen(); onScheduleCall(data.candidateId) }}
+                    disabled={callBusy || nudgeBusy || !data.phone}
+                    onSelect={(e) => { e.preventDefault(); suppressCardOpen(); setScheduleOpen(true) }}
                   >
                     <CalendarClock className="h-3.5 w-3.5 text-violet-600" /> Schedule call
                   </DropdownMenuItem>
@@ -452,7 +429,7 @@ export const PipelineCard = memo(function PipelineCard({
                     disabled={nudgeBusy}
                     onSelect={() => { suppressCardOpen(); onViewCallResults(data.candidateId) }}
                   >
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> View call results
+                    <BarChart3 className="h-3.5 w-3.5 text-indigo-600" /> View call results
                   </DropdownMenuItem>
                 )}
                 {!data.phone && (
@@ -464,13 +441,7 @@ export const PipelineCard = memo(function PipelineCard({
             </DropdownMenu>
           )}
 
-          {/* Schedule Call — EXACT same control the List uses. */}
-          <HrExactScheduleControl
-            participant={data.participant}
-            hasPhone={!!data.phone}
-          />
-
-          {/* WhatsApp chat — open the conversation modal (like the List). */}
+          {/* WhatsApp chat */}
           {(onOpenWhatsApp || data.phone) && (
             <button
               type="button"
@@ -479,12 +450,13 @@ export const PipelineCard = memo(function PipelineCard({
               onPointerDown={stopPointer}
               onClick={(e) => { e.stopPropagation(); onOpenWhatsApp?.(data.candidateId) }}
               onKeyDown={stopKey}
-              className="rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-emerald-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 dark:hover:bg-zinc-800 dark:hover:text-emerald-300"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-emerald-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 dark:hover:bg-zinc-800 dark:hover:text-emerald-300"
             >
-              <MessageCircle className="h-3.5 w-3.5" />
+              <MessageCircle className="h-4 w-4" />
             </button>
           )}
 
+          {/* Move to stage */}
           {draggable && onMoveStage && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -495,9 +467,9 @@ export const PipelineCard = memo(function PipelineCard({
                   onPointerDown={stopPointer}
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={stopKey}
-                  className="rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                 >
-                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                  <ArrowRightLeft className="h-4 w-4" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-48">
@@ -522,18 +494,25 @@ export const PipelineCard = memo(function PipelineCard({
                     </DropdownMenuItem>
                   )
                 })}
-                <DropdownMenuSeparator />
-                <p className="px-2 py-1 text-[10px] leading-snug text-zinc-400">
-                  Shortlist, Client Review, Interview, Offer, Hired and Rejected ask for confirmation.
-                </p>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
         </div>
       </div>
 
-      {/* Row 3: the ONE status pill */}
-      <div className="mt-1.5 flex items-center gap-1.5 pl-[30px] pr-5">
+      {/* SECTION 2 — PROFESSIONAL DETAILS: own block, natural wrapping */}
+      <div className="mt-2.5 space-y-0.5">
+        <p className="break-normal text-xs font-medium leading-snug text-zinc-700 dark:text-zinc-300" title={data.company || undefined}>
+          {data.company || "—"}
+          {data.role ? <span className="font-normal text-zinc-500 dark:text-zinc-400"> · {data.role}</span> : ""}
+        </p>
+        <p className="break-normal text-[11px] leading-snug text-zinc-400 dark:text-zinc-500">
+          {[data.location, data.experience].filter(Boolean).join(" · ") || "—"}
+        </p>
+      </div>
+
+      {/* SECTION 3 — STATUS: own row */}
+      <div className="mt-2.5 flex items-center gap-2">
         <span
           className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${TONE[data.status.tone]}`}
           title={data.status.label}
@@ -545,6 +524,17 @@ export const PipelineCard = memo(function PipelineCard({
           {data.ageLabel}
         </span>
       </div>
+
+      {/* Controlled schedule dialog — NO standalone button; opened from dropdown */}
+      {data.participant?.id && (
+        <HrExactScheduleControl
+          participant={data.participant}
+          hasPhone={!!data.phone}
+          open={scheduleOpen}
+          onOpenChange={setScheduleOpen}
+          onChanged={() => onScheduleCall?.(data.candidateId)}
+        />
+      )}
 
       {pending && (
         <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-white/50 dark:bg-zinc-900/50">

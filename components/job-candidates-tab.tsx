@@ -1388,10 +1388,9 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
    * Renders nothing if NEXT_PUBLIC_ENABLE_HR_EXACT_TIME_SCHEDULING is off.
    */
   const scheduleCallCandidate = async (candidateId: string) => {
-    // The HrExactScheduleControl inside the card manages its own state;
-    // this callback is the entry point from the nudge dropdown.
-    // If the production flag is on, the control will show the schedule modal.
-    // If off, it renders nothing (matching List behavior).
+    // Called after a slot is booked/cancelled from the card's schedule dialog.
+    // Refresh participants so the card's status pill and HR-slot badge update.
+    fetchParticipants(); onRefresh()
   };
 
   /**

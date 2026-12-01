@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -72,13 +72,24 @@ export function HrExactScheduleControl({
   participant,
   hasPhone,
   onChanged,
+  open: controlledOpen,
+  onOpenChange,
 }: {
   participant: any | null | undefined
   hasPhone?: boolean
   onChanged?: () => void
+  /** Controlled open state. When provided, no standalone button is rendered. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
   const { toast } = useToast()
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = (value: boolean) => {
+    if (onOpenChange) onOpenChange(value)
+    else setUncontrolledOpen(value)
+    if (!value) setError(null)
+  }
   const [busy, setBusy] = useState(false)
   const [slotInput, setSlotInput] = useState("")
   const [note, setNote] = useState("")
@@ -93,7 +104,12 @@ export function HrExactScheduleControl({
     }
   }, [open])
 
-  if (!hrExactUiEnabled() || !participant?.id) return null
+  // In controlled mode (invoked from a dropdown), respect the caller's intent
+  // even if the flag is off — the caller decides whether to render this at all.
+  // In standalone mode (List), keep the flag gate + button as before.
+  const controlled = controlledOpen !== undefined
+  if (!participant?.id) return null
+  if (!controlled && !hrExactUiEnabled()) return null
 
   const ctx = parseContext(participant)
   const hrSlot = ctx?.hrScheduledSlot as
@@ -120,6 +136,16 @@ export function HrExactScheduleControl({
     setError(null)
     setOpen(true)
   }
+
+  // In controlled mode, initialize the form the first time the dialog opens.
+  useEffect(() => {
+    if (controlled && open && !slotInput) {
+      setSlotInput(toIstInputValue(new Date(Date.now() + 10 * 60 * 1000)))
+      setNote("")
+      setReason("")
+      setError(null)
+    }
+  }, [controlled, open, slotInput])
 
   const submit = async () => {
     setError(null)
@@ -194,44 +220,48 @@ export function HrExactScheduleControl({
 
   return (
     <>
-      {futureSlot ? (
-        <div className="flex items-center gap-1.5">
-          <span
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-semibold text-indigo-700"
-            title={` booked by ${hrSlot?.bookedBy || "HR"}${hrSlot?.note ? ` · ${hrSlot.note}` : ""}`}
-          >
-            <CalendarCheck className="h-3.5 w-3.5" />
-            HR slot · {formatSlot(hrSlot || null)}
-          </span>
+      {/* Controlled mode: only the dialog is rendered — the trigger lives in
+          the nudge dropdown, so no standalone button competes with the name. */}
+      {!controlled && (
+        futureSlot ? (
+          <div className="flex items-center gap-1.5">
+            <span
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-semibold text-indigo-700"
+              title={` booked by ${hrSlot?.bookedBy || "HR"}${hrSlot?.note ? ` · ${hrSlot.note}` : ""}`}
+            >
+              <CalendarCheck className="h-3.5 w-3.5" />
+              HR slot · {formatSlot(hrSlot || null)}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs rounded-lg"
+              disabled={busy}
+              onClick={cancelSlot}
+              title="Cancel the booked AI call"
+            >
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Cancel slot"}
+            </Button>
+          </div>
+        ) : (
           <Button
             variant="outline"
             size="sm"
-            className="h-8 px-2.5 text-xs rounded-lg"
-            disabled={busy}
-            onClick={cancelSlot}
-            title="Cancel the booked AI call"
+            className="h-8 px-2.5 text-xs rounded-lg gap-1"
+            disabled={busy || live || phoneMissing}
+            onClick={openDialog}
+            title={
+              phoneMissing
+                ? "Add a phone number before booking a call"
+                : live
+                  ? "Wait for the current call to finish"
+                  : "Book the AI call for an exact time HR agreed with the candidate"
+            }
           >
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Cancel slot"}
+            <CalendarCheck className="h-3.5 w-3.5" />
+            {busy ? "Saving…" : "Schedule Call"}
           </Button>
-        </div>
-      ) : (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 px-2.5 text-xs rounded-lg gap-1"
-          disabled={busy || live || phoneMissing}
-          onClick={openDialog}
-          title={
-            phoneMissing
-              ? "Add a phone number before booking a call"
-              : live
-                ? "Wait for the current call to finish"
-                : "Book the AI call for an exact time HR agreed with the candidate"
-          }
-        >
-          <CalendarCheck className="h-3.5 w-3.5" />
-          {busy ? "Saving…" : "Schedule Call"}
-        </Button>
+        )
       )}
 
       <Dialog open={open} onOpenChange={(value) => { setOpen(value); if (!value) setError(null) }}>
