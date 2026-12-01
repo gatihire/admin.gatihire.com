@@ -77,6 +77,8 @@ export interface PipelineKanbanProps {
   onCallNow?: (candidateId: string) => void
   /** Send the WhatsApp nudge for a candidate. */
   onNudge?: (candidateId: string) => void
+  /** Schedule a call for a candidate using the list's HrExactScheduleControl. */
+  onScheduleCall?: (candidateId: string) => void
   /** candidateId currently sending a nudge (for a spinner). */
   nudgeBusyCandidateId?: string | null
   /** candidateId currently placing a call. */
@@ -128,6 +130,7 @@ function Column({
   onMoveStage,
   onCallNow,
   onNudge,
+  onScheduleCall,
   nudgeBusyCandidateId,
   callNowCandidateId,
   onOpenWhatsApp,
@@ -143,6 +146,7 @@ function Column({
   onMoveStage: (id: string, to: StageSelection) => void
   onCallNow?: (candidateId: string) => void
   onNudge?: (candidateId: string) => void
+  onScheduleCall?: (candidateId: string) => void
   nudgeBusyCandidateId?: string | null
   callNowCandidateId?: string | null
   onOpenWhatsApp?: (candidateId: string) => void
@@ -230,6 +234,7 @@ function Column({
               onMoveStage={onMoveStage}
               onCallNow={onCallNow}
               onNudge={onNudge}
+              onScheduleCall={onScheduleCall}
               nudgeBusy={nudgeBusyCandidateId === card.candidateId}
               callBusy={callNowCandidateId === card.candidateId}
               onOpenWhatsApp={onOpenWhatsApp}

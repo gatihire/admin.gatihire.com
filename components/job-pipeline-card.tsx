@@ -61,7 +61,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { MessageCircle, Phone, Send } from "lucide-react"
+import { MessageCircle, Phone, Send, CalendarClock } from "lucide-react"
 import { HrExactScheduleControl } from "@/components/hr-exact-schedule-control"
 import { STAGE_SELECT_OPTIONS, type StageSelection } from "./job-pipeline-stages"
 import { type CallTruth } from "@/lib/call-truth"
@@ -224,6 +224,7 @@ export const PipelineCard = memo(function PipelineCard({
   onMoveStage,
   onCallNow,
   onNudge,
+  onScheduleCall,
   onOpenWhatsApp,
   callBusy = false,
   nudgeBusy = false,
@@ -239,6 +240,8 @@ export const PipelineCard = memo(function PipelineCard({
   onCallNow?: (candidateId: string) => void
   /** Send the WhatsApp nudge. */
   onNudge?: (candidateId: string) => void
+  /** Schedule a call for this candidate using the list's HrExactScheduleControl. */
+  onScheduleCall?: (candidateId: string) => void
   /** Open the WhatsApp conversation modal for this candidate. */
   onOpenWhatsApp?: (candidateId: string) => void
   callBusy?: boolean
@@ -345,7 +348,7 @@ export const PipelineCard = memo(function PipelineCard({
             </span>
             {data.location && (
               <span
-                className="hidden shrink-0 max-w-[90px] truncate rounded bg-zinc-100 px-1 py-px text-[9px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400 sm:inline"
+                className="hidden shrink-0 truncate rounded bg-zinc-100 px-1 py-px text-[9px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400 sm:inline"
                 title={data.location}
               >
                 {data.location}
@@ -429,6 +432,15 @@ export const PipelineCard = memo(function PipelineCard({
                     onSelect={() => { suppressCardOpen(); onNudge(data.candidateId) }}
                   >
                     <MessageCircle className="h-3.5 w-3.5 text-emerald-600" /> WhatsApp nudge
+                  </DropdownMenuItem>
+                )}
+                {onScheduleCall && (
+                  <DropdownMenuItem
+                    className="gap-2 text-xs"
+                    disabled={callBusy}
+                    onSelect={() => { suppressCardOpen(); onScheduleCall(data.candidateId) }}
+                  >
+                    <CalendarClock className="h-3.5 w-3.5 text-violet-600" /> Schedule call
                   </DropdownMenuItem>
                 )}
                 {!data.phone && (
