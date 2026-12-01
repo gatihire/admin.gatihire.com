@@ -225,6 +225,7 @@ export const PipelineCard = memo(function PipelineCard({
   onCallNow,
   onNudge,
   onScheduleCall,
+  onViewCallResults,
   onOpenWhatsApp,
   callBusy = false,
   nudgeBusy = false,
@@ -242,6 +243,8 @@ export const PipelineCard = memo(function PipelineCard({
   onNudge?: (candidateId: string) => void
   /** Schedule a call for this candidate using the list's HrExactScheduleControl. */
   onScheduleCall?: (candidateId: string) => void
+  /** View call results (transcript, AI score, verdict) for this candidate. */
+  onViewCallResults?: (candidateId: string) => void
   /** Open the WhatsApp conversation modal for this candidate. */
   onOpenWhatsApp?: (candidateId: string) => void
   callBusy?: boolean
@@ -441,6 +444,15 @@ export const PipelineCard = memo(function PipelineCard({
                     onSelect={() => { suppressCardOpen(); onScheduleCall(data.candidateId) }}
                   >
                     <CalendarClock className="h-3.5 w-3.5 text-violet-600" /> Schedule call
+                  </DropdownMenuItem>
+                )}
+                {onViewCallResults && (
+                  <DropdownMenuItem
+                    className="gap-2 text-xs"
+                    disabled={nudgeBusy}
+                    onSelect={() => { suppressCardOpen(); onViewCallResults(data.candidateId) }}
+                  >
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> View call results
                   </DropdownMenuItem>
                 )}
                 {!data.phone && (

@@ -643,6 +643,8 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
   const [lastNudge, setLastNudge] = useState<{ name: string; sent: boolean; message: string; at: Date } | null>(null)
   const [callingStarted, setCallingStarted] = useState(false)
   const [bulkStage, setBulkStage] = useState("ai_screen")
+  const [viewCallResultsCandidate, setViewCallResultsCandidate] = useState<string | null>(null)
+  const [viewCallResultsOpen, setViewCallResultsOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkNudgeMode, setBulkNudgeMode] = useState<"call_now" | "collect_info_first">("collect_info_first")
   const [resultParticipantId, setResultParticipantId] = useState<string | null>(null)
@@ -1393,6 +1395,18 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
   };
 
   /**
+   * View call results (transcript, AI score, verdict) for a candidate.
+   * Opens the PhoneScreeningResultsSheet modal.
+   */
+  const viewCallResults = async (candidateId: string) => {
+    const participantId = participantIdByCandidate[candidateId]
+    if (!participantId) { toast({ title: "No screening record", description: "This candidate has no phone-screening entry yet", variant: "destructive" }); return }
+    // The PhoneScreeningResultsSheet will fetch call data using the participantId
+    setViewCallResultsCandidate(candidateId)
+    setViewCallResultsOpen(true)
+  };
+
+  /**
    * Send the WhatsApp info request for one candidate.
    *
    * The card's own nudge button used the "collect info first" mode: the
@@ -1710,6 +1724,7 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
             onCallNow={(candidateId) => callCandidateNow(candidateId)}
             onNudge={(candidateId) => nudgeCandidate(candidateId)}
             onScheduleCall={(candidateId) => scheduleCallCandidate(candidateId)}
+            onViewCallResults={(candidateId) => viewCallResults(candidateId)}
             nudgeBusyCandidateId={nudgeBusyCandidate}
             callNowCandidateId={callNowCandidate}
             selectedIds={selectedIds}
@@ -2244,6 +2259,14 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
           participantId={resultParticipantId}
           open={!!resultParticipantId}
           onOpenChange={(open) => { if (!open) setResultParticipantId(null) }}
+          onReviewed={() => { fetchParticipants(); onRefresh() }}
+        />
+
+        {/* View call results sheet (from kanban card dropdown) */}
+        <PhoneScreeningResultsSheet
+          participantId={viewCallResultsCandidate}
+          open={viewCallResultsOpen}
+          onOpenChange={(open) => { if (!open) setViewCallResultsCandidate(null) }}
           onReviewed={() => { fetchParticipants(); onRefresh() }}
         />
 
