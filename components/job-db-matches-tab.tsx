@@ -283,6 +283,161 @@ function parseExperience(text: string): number {
   return Number.isFinite(v) ? v : 0
 }
 
+// ── Automatic 80%+ WhatsApp nudge ──
+// Runs by itself when the job opens or reopens. This strip only reports what the
+// last run did and who is currently eligible, so a silent run is explainable
+// instead of looking broken.
+type AutoNudgePreview = {
+  minScore: number
+  eligible: number
+  skippedNoPhone: number
+  alreadyContacted: number
+  bestPercent: number
+  top: Array<{ candidateId: string; name: string | null; matchPercent: number; inbound: boolean }>
+  auto_nudge_sent_at?: string | null
+  auto_nudge_summary?: {
+    lastTrigger?: string
+    minScore?: number
+    runs?: number
+    totalSent?: number
+    lastSent?: number
+    lastEligible?: number
+    lastBestPercent?: number
+    lastRunAt?: string
+    lastErrors?: string[]
+  } | null
+}
+
+function formatRunTime(value?: string | null): string | null {
+  if (!value) return null
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return null
+  return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+}
+
+function AutoNudgeStrip({ jobId }: { jobId: string }) {
+  const { toast } = useToast()
+  const [preview, setPreview] = useState<AutoNudgePreview | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [running, setRunning] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/auto-nudge`, {
+        headers: { "x-user-role": "recruiter" },
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "Could not load auto-nudge preview")
+      setPreview(data)
+    } catch {
+      // Informational only — the match list below still works.
+      setPreview(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [jobId])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const runNow = useCallback(async () => {
+    if (running || !preview || preview.eligible === 0) return
+    setRunning(true)
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/auto-nudge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      })
+      const data = await readHrActionResponse<any>(res, "Auto-nudge failed")
+      toast({
+        title: data?.queued?.queued ? "Auto-nudge queued" : "Auto-nudge started",
+        description: "WhatsApp messages go out in small batches. This strip updates after the first batch.",
+      })
+      window.setTimeout(() => void load(), 6000)
+    } catch (err: any) {
+      toast(failureToast(err, "Auto-nudge failed"))
+    } finally {
+      setRunning(false)
+    }
+  }, [jobId, running, preview, toast, load])
+
+  const summary = preview?.auto_nudge_summary || null
+  const lastRun = formatRunTime(summary?.lastRunAt || null)
+  const eligible = preview?.eligible ?? 0
+  const bestPercent = preview?.bestPercent ?? summary?.lastBestPercent ?? 0
+
+  return (
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2 text-xs text-zinc-600 flex-wrap">
+          <MessageCircle className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+          <span className="font-semibold text-zinc-900">Auto WhatsApp on job open</span>
+          <span className="text-zinc-400">·</span>
+          {preview === null ? (
+            <span>{loading ? "Checking…" : "Status unavailable"}</span>
+          ) : eligible > 0 ? (
+            <span>
+              <span className="font-semibold text-emerald-700">{eligible}</span> at {preview.minScore}%+ not yet messaged
+            </span>
+          ) : (
+            <span>
+              Nobody at {preview.minScore}%+ · best match <span className="font-semibold">{bestPercent}%</span>
+            </span>
+          )}
+          {preview && preview.skippedNoPhone > 0 && (
+            <span className="text-zinc-500">· {preview.skippedNoPhone} without a phone</span>
+          )}
+          {preview && preview.alreadyContacted > 0 && (
+            <span className="text-zinc-500">· {preview.alreadyContacted} already contacted</span>
+          )}
+          <span className="text-zinc-400">·</span>
+          <span className="text-zinc-500">
+            {lastRun
+              ? `Last run ${lastRun}${summary?.lastSent != null ? ` · ${summary.lastSent} sent` : ""}`
+              : "Runs automatically when this job opens or reopens"}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => void load()} disabled={loading || running}>
+            {loading ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <RotateCw className="h-3.5 w-3.5 mr-1" />}
+            Refresh
+          </Button>
+          <Button
+            size="sm"
+            className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700"
+            onClick={runNow}
+            disabled={running || loading || eligible === 0}
+            title={eligible === 0 ? "No candidate reaches the threshold, so there is nothing to send" : "Send the automatic nudge again"}
+          >
+            {running ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <MessageCircle className="h-3.5 w-3.5 mr-1" />}
+            Send now
+          </Button>
+        </div>
+      </div>
+      {(summary?.lastErrors?.length ?? 0) > 0 && (
+        <p className="mt-1.5 text-[11px] text-amber-700">
+          Last run reported: {summary!.lastErrors!.slice(0, 2).join("; ")}
+        </p>
+      )}
+      {preview && preview.top.length > 0 && (
+        <details className="mt-1.5">
+          <summary className="cursor-pointer text-[11px] text-zinc-500">Next {preview.top.length} recipients</summary>
+          <ul className="mt-1 grid gap-0.5 sm:grid-cols-2">
+            {preview.top.map((row) => (
+              <li key={row.candidateId} className="text-[11px] text-zinc-600">
+                {row.name || "Unnamed"} · {row.matchPercent}%{row.inbound ? " · inbound" : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  )
+}
+
 export function DbMatchesTab({ jobId, onViewProfile, onCandidateAdded }: DbMatchesTabProps) {
   const [matches, setMatches] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -637,6 +792,8 @@ export function DbMatchesTab({ jobId, onViewProfile, onCandidateAdded }: DbMatch
             </Button>
           </div>
         </div>
+
+        <AutoNudgeStrip jobId={jobId} />
 
         {/* Loading strip — always visible while fetching */}
         {(loading || refreshing) && (
