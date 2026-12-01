@@ -747,7 +747,8 @@ export async function continueJobAutoNudge(
   const job = await loadJob(opts.jobId)
   if (!job) return { queued: false, error: "job_not_found" }
   const summary = summaryOf(job)
-  if (!opts.force && Number(summary.totalSent || 0) + result.sent >= config.maxRecipients) {
+  // `releaseRun` already added this batch to totalSent, so don't add it again.
+  if (!opts.force && Number(summary.totalSent || 0) >= config.maxRecipients) {
     return { queued: false, error: "recipient_cap_reached" }
   }
 
