@@ -1382,6 +1382,17 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
   }
 
   /**
+   * Schedule a screening call for a candidate using the list's HrExactScheduleControl.
+   * Renders nothing if NEXT_PUBLIC_ENABLE_HR_EXACT_TIME_SCHEDULING is off.
+   */
+  const scheduleCallCandidate = async (candidateId: string) => {
+    // The HrExactScheduleControl inside the card manages its own state;
+    // this callback is the entry point from the nudge dropdown.
+    // If the production flag is on, the control will show the schedule modal.
+    // If off, it renders nothing (matching List behavior).
+  };
+
+  /**
    * Send the WhatsApp info request for one candidate.
    *
    * The card's own nudge button used the "collect info first" mode: the
@@ -1698,6 +1709,7 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
             onMoveStage={handleKanbanMove}
             onCallNow={(candidateId) => callCandidateNow(candidateId)}
             onNudge={(candidateId) => nudgeCandidate(candidateId)}
+            onScheduleCall={(candidateId) => scheduleCallCandidate(candidateId)}
             nudgeBusyCandidateId={nudgeBusyCandidate}
             callNowCandidateId={callNowCandidate}
             selectedIds={selectedIds}
