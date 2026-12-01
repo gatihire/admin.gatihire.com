@@ -26,6 +26,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { CollectedInfoView, PreScreenVerdict } from "@/components/candidate-collected-info"
 import { WhatsAppConversationModal } from "@/components/whatsapp-conversation-modal"
 import { HrExactScheduleControl } from "@/components/hr-exact-schedule-control"
+import { InterviewAnalysisCard } from "@/components/interview-analysis-card"
 import { getCallTruth, describeCallEnd, MAX_TOTAL_CALL_ATTEMPTS as MAX_CALL_ATTEMPTS } from "@/lib/call-truth"
 
 interface TranscriptSegment {
@@ -340,6 +341,7 @@ export function PhoneScreeningResultsSheet({
   const [audioError, setAudioError] = useState(false)
   const [refreshingRecording, setRefreshingRecording] = useState(false)
   const [generatingSummary, setGeneratingSummary] = useState(false)
+  const [analysisBusy, setAnalysisBusy] = useState(false)
   const audioRef = useRef<HTMLAudioElement>(null)
   const { toast } = useToast()
 
@@ -390,6 +392,33 @@ export function PhoneScreeningResultsSheet({
       .then((json) => { setData(json); setSelectedCallIndex(preferredCallIndex(json?.call_results)) })
       .catch(() => setData(null))
   }, [participantId])
+
+  // On-demand CV-vs-interview analysis. Normally produced automatically once a
+  // call is enriched; this covers legacy calls and lets HR re-run it after a
+  // transcript is corrected. The server merges the result into verdict_json, so
+  // a reload keeps it in sync with whatever else is on the row.
+  const runInterviewAnalysis = async () => {
+    if (!participantId) return
+    setAnalysisBusy(true)
+    try {
+      const res = await fetch(
+        `/api/phone-screening/participants/${participantId}/interview-analysis`,
+        { method: "POST" }
+      )
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json?.error || "Analysis could not be generated")
+      await loadParticipant()
+      toast({ title: "CV vs interview analysis ready" })
+    } catch (e: any) {
+      toast({
+        title: "Analysis failed",
+        description: e.message || "Could not analyze this transcript",
+        variant: "destructive",
+      })
+    } finally {
+      setAnalysisBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (!open || !participantId) return
@@ -551,6 +580,11 @@ export function PhoneScreeningResultsSheet({
 
   const parsedSummary = safeParse(data?.ai_summary)
   const verd = safeParse(data?.verdict_json)
+  // Stored CV-vs-interview analysis (written automatically after enrichment or
+  // by the on-demand endpoint). Kept separate from the narrative summary.
+  const interviewAnalysis = (verd?._interview_analysis ?? null) as
+    | import("@/components/interview-analysis-card").InterviewAnalysisData
+    | null
 
   const enriched = data?.enriched_summary as Record<string, unknown> | null | undefined
 
@@ -991,6 +1025,18 @@ export function PhoneScreeningResultsSheet({
                     )}
                   </div>
                 </div>
+              )}
+
+              {/* CV vs interview — grounded evidence matrix. Only meaningful when
+                  a transcript exists and the call actually ran; the card itself
+                  offers a "Run analysis" button for legacy calls. */}
+              {(interviewAnalysis || (isSuccessfulCompletion && d.transcript_raw)) && !isIncompleteScreening && (
+                <InterviewAnalysisCard
+                  analysis={interviewAnalysis}
+                  onRun={runInterviewAnalysis}
+                  running={analysisBusy}
+                  canRun={Boolean(isSuccessfulCompletion && d.transcript_raw)}
+                />
               )}
 
               {/* Nothing was ever screened — say so plainly instead of leaving

@@ -18,6 +18,8 @@ export interface JobContext {
   id: string
   title?: string | null
   client_name?: string | null
+  description?: string | null
+  location?: string | null
   skills_must_have?: string[] | null
   skills_good_to_have?: string[] | null
   experience_min_years?: number | null
@@ -44,6 +46,8 @@ export interface CandidateContext {
   current_role?: string | null
   current_company?: string | null
   total_experience?: number | null
+  /** Preferred when present: the parser's numeric years, distinct from the "0" default. */
+  total_experience_years?: number | null
   location?: string | null
   technical_skills?: string[] | string | null
   resume_text?: string | null

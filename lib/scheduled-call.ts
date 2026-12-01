@@ -15,12 +15,14 @@ import { buildResumeInfo } from "@/lib/prompt-user-data"
 import {
   buildPlanFromQuestions,
   buildTemplatePlan,
+  generateInterviewPlan,
   jobContextFromRow,
   planFromUserData,
+  planNeedsRefresh,
   renderInterviewPlan,
   renderLegacyQuestions,
   toBolnaUserData,
-  PLAN_VERSION,
+  type InterviewPlan,
 } from "@/lib/interview-plan"
 import {
   buildCandidateInfoFromCollected,
@@ -33,6 +35,26 @@ import { MAX_TOTAL_CALL_ATTEMPTS } from "@/lib/call-truth"
 import { HR_EXACT_TIME_SOURCE, notBeforeSeconds } from "@/lib/hr-exact-schedule-validation"
 import { recordHrAction } from "@/lib/hr-action-history"
 import { logCandidateActivity } from "@/lib/activity-logger"
+
+/**
+ * A stored plan is still usable when Gemini fails if it has at least two topics,
+ * bilingual wording, and no process question. This avoids replacing a good v2
+ * plan with a generic template just because PLAN_VERSION moved to 3.
+ */
+function toFiniteNumber(value: unknown): number | null {
+  if (value == null || value === "") return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
+function usableStoredPlan(plan: InterviewPlan): boolean {
+  return (
+    Array.isArray(plan.topics) &&
+    plan.topics.length >= 2 &&
+    Boolean(plan.topics[0]?.ask_en) &&
+    !plan.topics.some((topic) => /\bkaise\b/i.test(topic.ask))
+  )
+}
 
 // WhatsApp outreach → human-escalation cadence. No blind AI calls: a silent
 // outbound candidate gets one WhatsApp reminder, then goes to a human recruiter.
@@ -381,6 +403,8 @@ export interface PlaceCallResult {
     /** The eligibility gate refused. Permanent for this tap: retrying the same
      *  request can never succeed, so callers must not treat it as transient. */
     | "eligibility_blocked"
+    /** No usable AI interview plan and BLOCK_DIAL_ON_TEMPLATE_PLAN is on. */
+    | "plan_not_ready"
 }
 
 interface ParticipantRow {
@@ -452,9 +476,9 @@ export async function placeCallForParticipant(
       id, status, call_attempts, call_payload_json, info_data,
       whatsapp_sent_at, next_retry_at, scheduled_call_at, booking_source,
       screening_context, campaign_id, placement_attempts, next_placement_retry_at, job_id,
-      candidates: candidate_id (id, name, phone, total_experience, location, current_role, resume_text),
-      jobs: job_id (id, title, client_name, skills_must_have, description,
-        license_type, role_category, city,
+      candidates: candidate_id (id, name, phone, total_experience, total_experience_years, location, current_role, resume_text),
+      jobs: job_id (id, title, client_name, skills_must_have, skills_good_to_have, description,
+        license_type, role_category, city, location,
         employment_type, experience_min_years, experience_max_years,
         salary_min, salary_max, salary_type)
     `)
@@ -649,38 +673,88 @@ export async function placeCallForParticipant(
   // never dial with a plan-less payload now that the prompt reads
   // {interview_plan}. Keep recruiter-edited questions by wrapping them.
   const storedPlan = planFromUserData(payload)
-  // v1 plans asked process questions ("rate kaise negotiate kiya?") and assumed
-  // ownership. A queued v1 plan must not keep its bad wording just because the
-  // row was created before this deploy.
-  const stalePlan = !!storedPlan && Number(storedPlan.version || 0) < PLAN_VERSION
-  if (!String(userData.interview_plan || "").trim() || stalePlan) {
+  // Plans older than PLAN_VERSION, template plans, and plans without English
+  // wording are rebuilt with Gemini from the full job description before
+  // dialling. The old branch replaced them with `buildTemplatePlan`, which is
+  // why 618 of 832 stored plans began with "Core skill: …".
+  const needsPlan = !String(userData.interview_plan || "").trim()
+  const stalePlan = !!storedPlan && planNeedsRefresh(storedPlan)
+  if (needsPlan || stalePlan) {
     const existingQuestions = String(userData.questions || "")
-    const plan = stalePlan
-      ? buildTemplatePlan(jobContextFromRow(row.jobs || { id: row.job_id || "" }), {
-          id: candidate.id,
-          name: candidate.name,
-          current_role: candidate.current_role,
-          resume_text: candidate.resume_text,
-          total_experience: candidate.total_experience != null ? Number(candidate.total_experience) : null,
-          location: candidate.location,
+    const jobContext = jobContextFromRow(row.jobs || { id: row.job_id || "" })
+    const candidateContext = {
+      id: candidate.id,
+      name: candidate.name,
+      current_role: candidate.current_role,
+      resume_text: candidate.resume_text,
+      total_experience: toFiniteNumber(candidate.total_experience),
+      total_experience_years: toFiniteNumber((candidate as any).total_experience_years),
+      location: candidate.location,
+    }
+
+    let plan = storedPlan
+    let planSource: string = storedPlan ? "stored" : "none"
+
+    // A recruiter-edited list is authoritative when there is no plan to speak.
+    if (!plan && existingQuestions.trim()) {
+      plan = buildPlanFromQuestions(existingQuestions, jobContext, candidateContext)
+      planSource = "existing_questions"
+    }
+
+    if (!plan || stalePlan) {
+      if (process.env.REGENERATE_STALE_PLANS === "false") {
+        logger.warn("Stale interview plan left in place because REGENERATE_STALE_PLANS=false", {
+          participantId,
+          jobId: row.job_id,
+          version: storedPlan?.version ?? null,
         })
-      : existingQuestions.trim()
-        ? buildPlanFromQuestions(existingQuestions, jobContextFromRow(row.jobs || { id: row.job_id || "" }), {
-            id: candidate.id,
-            name: candidate.name,
-            current_role: candidate.current_role,
-            resume_text: candidate.resume_text,
-            total_experience: candidate.total_experience != null ? Number(candidate.total_experience) : null,
-            location: candidate.location,
-          })
-        : buildTemplatePlan(jobContextFromRow(row.jobs || { id: row.job_id || "" }), {
-            id: candidate.id,
-            name: candidate.name,
-            current_role: candidate.current_role,
-            resume_text: candidate.resume_text,
-            total_experience: candidate.total_experience != null ? Number(candidate.total_experience) : null,
-            location: candidate.location,
-          })
+      } else {
+        const generated = await generateInterviewPlan(jobContext, candidateContext, row.info_data)
+        const generatedOk = generated.source === "gemini" || generated.source === "gemini_retry"
+        if (generatedOk) {
+          plan = generated.plan
+          planSource = generated.source
+        } else if (storedPlan && usableStoredPlan(storedPlan)) {
+          // Gemini failed but the stored plan is still better than a template.
+          plan = storedPlan
+          planSource = "stored_after_failed_generation"
+        } else {
+          plan = generated.plan
+          planSource = generated.source
+        }
+        logger.info("Interview plan refreshed before dialling", {
+          participantId,
+          jobId: row.job_id,
+          previousVersion: storedPlan?.version ?? null,
+          source: generated.source,
+          validationErrors: generated.errors.slice(0, 3),
+          adopted: planSource,
+        })
+      }
+    }
+
+    if (!plan) {
+      plan = buildTemplatePlan(jobContext, candidateContext)
+      planSource = "template"
+    }
+
+    if (
+      process.env.BLOCK_DIAL_ON_TEMPLATE_PLAN === "true" &&
+      (plan.source === "template" || plan.source === "failed")
+    ) {
+      logger.error("Refusing to dial without a generated interview plan", {
+        participantId,
+        jobId: row.job_id,
+        source: plan.source,
+      })
+      return {
+        success: false,
+        skipped: true,
+        reason: "plan_not_ready",
+        error: "This job has no usable AI interview plan. Generate or approve questions before calling.",
+      }
+    }
+
     const legacy = renderLegacyQuestions(plan)
       .split("\n")
       .map((q, i) => `${i + 1}. ${q.replace(/^\d+\.\s*/, "")}`)
@@ -698,14 +772,15 @@ export async function placeCallForParticipant(
     }
     logger.warn(
       stalePlan
-        ? "Queued interview plan was v1 — regenerated before dialling"
+        ? "Queued interview plan was stale — regenerated before dialling"
         : "Call payload had no interview plan — built one before dialling",
       {
         participantId,
         jobId: row.job_id,
         topics: plan.topics.length,
-        fromExistingQuestions: Boolean(existingQuestions.trim()) && !stalePlan,
+        fromExistingQuestions: planSource === "existing_questions",
         previousVersion: storedPlan?.version ?? null,
+        planSource,
       }
     )
     // Persist it so the next attempt asks exactly the same thing.

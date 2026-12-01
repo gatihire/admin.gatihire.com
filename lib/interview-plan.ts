@@ -1,6 +1,7 @@
 import { GoogleGenerativeAI } from "@google/generative-ai"
 import { logger } from "@/lib/logger"
 import { SCREENING_HARD_CAP_SECONDS } from "@/lib/call-scoring"
+import { resumeForPrompt } from "@/lib/resume-text"
 import type { JobContext, CandidateContext } from "@/lib/jd-questions"
 
 /**
@@ -17,12 +18,14 @@ import type { JobContext, CandidateContext } from "@/lib/jd-questions"
  */
 
 /**
- * v2 — evidence asks, bilingual wording, fresher mode and an `if_no_experience`
- * bridge per topic. v1 plans asked process questions ("rate kaise negotiate
- * kiya?") and assumed ownership the candidate may not have had; queued v1 plans
- * are regenerated before dialling.
+ * v3 — the plan is generated from the full job description, not just the skills
+ * list, and carries its prompt/model provenance. v2 added evidence asks,
+ * bilingual wording, fresher mode and an `if_no_experience` bridge. v1 plans
+ * asked process questions ("rate kaise negotiate kiya?") and assumed ownership
+ * the candidate may not have had; queued plans older than this version are
+ * regenerated before dialling.
  */
-export const PLAN_VERSION = 2
+export const PLAN_VERSION = 3
 export const TARGET_SECONDS = 300
 export const HARD_CAP_SECONDS = SCREENING_HARD_CAP_SECONDS
 /**
@@ -37,6 +40,7 @@ export const MAX_DEALBREAKER_WORDS = 12
 export const MAX_BRIDGE_WORDS = 12
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.1-flash-lite-preview"
+export const PLAN_PROMPT_VERSION = "interview-plan-v3"
 
 export interface InterviewPlanDig {
   key: string
@@ -83,6 +87,11 @@ export interface InterviewPlan {
   job_id: string
   generated_at: string
   language: "hinglish" | "english" | "bilingual"
+  /** v3 provenance. Optional so old stored plans still parse. */
+  prompt_version?: string
+  model?: string
+  source?: "gemini" | "gemini_retry" | "admin" | "template" | "failed"
+  job_context_hash?: string
   call_shape: {
     target_seconds: number
     hard_cap_seconds: number
@@ -567,12 +576,37 @@ export function isEarlyCareer(
   candidate?: CandidateContext | null,
   job?: JobContext | null
 ): boolean {
-  const exp = Number(candidate?.total_experience ?? job?.experience_min_years ?? 0)
+  const raw = candidate?.total_experience
+  const numericYears = candidate?.total_experience_years
+  // "0" is the parser's default when it found no number. Do not turn every
+  // unknown-experience candidate into a fresher; that changed the question shape
+  // for 1,411 people. Only an explicit numeric value below 1 counts.
+  const rawIsDefaultZero = /^0(?:\.0+)?\s*(?:years?|yrs?)?$/i.test(String(raw ?? "").trim())
+  const exp =
+    numericYears != null && Number.isFinite(Number(numericYears))
+      ? Number(numericYears)
+      : raw != null && String(raw).trim() !== "" && !rawIsDefaultZero && Number.isFinite(Number(raw))
+        ? Number(raw)
+        : null
   const role = `${candidate?.current_role || ""} ${candidate?.resume_text || ""}`.slice(0, 800)
+  const roleLooksEarly = /(intern|internship|trainee|fresher|graduate trainee|apprentice)/i.test(role)
+  const entryLevelJob = Number(job?.experience_min_years ?? 0) < 1
   return (
-    (Number.isFinite(exp) && exp < 1) ||
-    /(intern|internship|trainee|fresher|graduate trainee|apprentice)/i.test(role)
+    roleLooksEarly ||
+    (exp != null && exp < 1) ||
+    // Unknown experience + an entry-level job is the only case where "fresher
+    // mode" is safe without evidence. Unknown + a 2-year role is not.
+    (exp == null && entryLevelJob)
   )
+}
+
+function formatCandidateExperience(candidate: CandidateContext): string {
+  const years = candidate.total_experience_years
+  if (years != null && Number.isFinite(Number(years))) return `Experience: ${Number(years)} years`
+  const raw = candidate.total_experience
+  if (raw == null || String(raw).trim() === "") return ""
+  if (/^0(?:\.0+)?\s*(?:years?|yrs?)?$/i.test(String(raw).trim())) return ""
+  return `Experience: ${raw} years`
 }
 
 const COMMON_DIGS: InterviewPlanDig[] = [
@@ -835,6 +869,9 @@ export function buildTemplatePlan(
     job_id: String(job.id || ""),
     generated_at: new Date().toISOString(),
     language: "bilingual",
+    prompt_version: PLAN_PROMPT_VERSION,
+    model: MODEL,
+    source: "template",
     call_shape: {
       target_seconds: TARGET_SECONDS,
       hard_cap_seconds: HARD_CAP_SECONDS,
@@ -908,6 +945,9 @@ export function buildPlanFromQuestions(
     job_id: String(job.id || ""),
     generated_at: new Date().toISOString(),
     language: "bilingual",
+    prompt_version: PLAN_PROMPT_VERSION,
+    model: "admin",
+    source: "admin",
     call_shape: {
       target_seconds: TARGET_SECONDS,
       hard_cap_seconds: HARD_CAP_SECONDS,
@@ -928,11 +968,13 @@ function buildPlanPrompt(
 ): string {
   const jd = [
     job.title ? `Role: ${job.title}` : "",
-    job.city ? `Location: ${job.city}` : "",
+    (job.location || job.city) ? `Location: ${job.location || job.city}` : "",
     job.experience_min_years != null || job.experience_max_years != null
       ? `Experience: ${job.experience_min_years ?? 0}-${job.experience_max_years ?? "any"} years`
       : "",
     job.skills_must_have?.length ? `Must-have skills: ${job.skills_must_have.join(", ")}` : "",
+    job.skills_good_to_have?.length ? `Good-to-have: ${job.skills_good_to_have.join(", ")}` : "",
+    job.description ? `Job description:\n${String(job.description).slice(0, 6000)}` : "",
     job.key_responsibilities?.length
       ? `Key responsibilities:\n- ${job.key_responsibilities.join("\n- ")}`
       : "",
@@ -946,8 +988,16 @@ function buildPlanPrompt(
   const profile = [
     candidate.current_role ? `Current role: ${candidate.current_role}` : "",
     candidate.current_company ? `Current company: ${candidate.current_company}` : "",
-    candidate.total_experience != null ? `Experience: ${candidate.total_experience} years` : "",
-    candidate.resume_text ? `Resume:\n${String(candidate.resume_text).slice(0, 2500)}` : "",
+    formatCandidateExperience(candidate),
+    candidate.resume_text
+      ? `Resume:\n${resumeForPrompt(candidate.resume_text, {
+          maxChars: 6000,
+          keywords: [
+            ...(job.skills_must_have || []),
+            ...(job.skills_good_to_have || []),
+          ],
+        })}`
+      : "",
   ]
     .filter(Boolean)
     .join("\n")
@@ -1162,17 +1212,23 @@ export async function generateInterviewPlan(
   const prompt = buildPlanPrompt(job, candidate, infoData)
   const validationCtx: PlanValidationContext = {
     clientNames: [job.client_name],
-    allowedText: `${candidate.resume_text || ""}\n${(job.skills_must_have || []).join(" ")}\n${
-      job.key_responsibilities || []
+    allowedText: `${resumeForPrompt(candidate.resume_text, { maxChars: 6000 })}\n${(job.skills_must_have || []).join(" ")}\n${
+      job.description || ""
     }`,
     jobTitle: job.title || undefined,
   }
   const key = process.env.GEMINI_API_KEY
   if (!key) {
-    return { plan: buildTemplatePlan(job, candidate), promptUsed: "template", source: "template", errors: [] }
+    return { plan: withProvenance(buildTemplatePlan(job, candidate), "template", job), promptUsed: "template", source: "template", errors: [] }
   }
 
-  const model = new GoogleGenerativeAI(key).getGenerativeModel({ model: MODEL })
+  const model = new GoogleGenerativeAI(key).getGenerativeModel({
+    model: MODEL,
+    generationConfig: {
+      responseMimeType: "application/json",
+      temperature: 0.6,
+    },
+  })
   let firstErrors: string[] = []
 
   for (const attempt of [1, 2]) {
@@ -1193,7 +1249,7 @@ export async function generateInterviewPlan(
       const checked = validateInterviewPlan(normalized, validationCtx)
       if (checked.ok) {
         return {
-          plan: checked.plan,
+          plan: withProvenance(checked.plan, attempt === 1 ? "gemini" : "gemini_retry", job),
           promptUsed: attemptPrompt,
           source: attempt === 1 ? "gemini" : "gemini_retry",
           errors: [],
@@ -1207,8 +1263,48 @@ export async function generateInterviewPlan(
     }
   }
 
-  const template = buildTemplatePlan(job, candidate)
+  const template = withProvenance(buildTemplatePlan(job, candidate), "failed", job)
   return { plan: template, promptUsed: prompt, source: "template", errors: firstErrors }
+}
+
+function withProvenance(plan: InterviewPlan, source: InterviewPlan["source"], job?: JobContext): InterviewPlan {
+  return {
+    ...plan,
+    prompt_version: PLAN_PROMPT_VERSION,
+    model: MODEL,
+    source,
+    job_context_hash: jobContextHash(plan.job_id, job),
+  }
+}
+
+/** Cheap, deterministic stamp so a plan generated from a different job context is visible. */
+function jobContextHash(jobId: string, job?: JobContext): string {
+  const input = jobId
+    ? `${jobId}|${job?.title || ""}|${job?.location || job?.city || ""}|${job?.description || ""}|${(job?.skills_must_have || []).join(",")}`
+    : jobId
+  let hash = 0
+  for (let i = 0; i < input.length; i++) {
+    hash = (hash * 31 + input.charCodeAt(i)) >>> 0
+  }
+  return hash.toString(16).padStart(8, "0")
+}
+
+/**
+ * True when a stored plan should be regenerated before it is spoken: an older
+ * schema, a template/fallback plan, a missing English wording, or a question
+ * shape the current validator would reject. Used by `scheduled-call.ts` so a
+ * stale plan is regenerated with Gemini instead of being replaced by a template.
+ */
+export function planNeedsRefresh(plan: InterviewPlan | null | undefined): boolean {
+  if (!plan) return true
+  if (Number(plan.version || 0) < PLAN_VERSION) return true
+  // A recruiter-authored plan is authoritative; do not overwrite it with Gemini.
+  if (plan.source === "admin") return false
+  if (plan.source === "template" || plan.source === "failed") return true
+  if (!Array.isArray(plan.topics) || plan.topics.length < 2) return true
+  if (!plan.topics[0]?.ask_en) return true
+  if (plan.topics.some((t) => /\bkaise\b/i.test(t.ask))) return true
+  return false
 }
 
 // ── Rendering ────────────────────────────────────────────────────────────────

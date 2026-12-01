@@ -27,6 +27,7 @@ import { updateParticipantSafely } from "@/lib/participant-update"
 import { analyzeCallCoverage, type CallCoverage } from "@/lib/call-coverage"
 import { truthfulSummary, truthfulVerdictSummary } from "@/lib/summary-truth"
 import { planFromUserData } from "@/lib/interview-plan"
+import { analyzeAndStoreInterview } from "@/lib/interview-analysis"
 import { HR_EXACT_TIME_SOURCE } from "@/lib/hr-exact-schedule-validation"
 
 // Terminal-execution handling shared by the live webhook and the manual
@@ -1278,8 +1279,8 @@ async function enrichTranscriptAsync(
   const { data: participant } = await supabaseAdmin
     .from("phone_screening_participants")
     .select(`
-      candidate_id, job_id, ai_score, ai_recommendation, status, call_is_partial, bolna_status, call_duration_seconds, call_hangup_reason, verdict_json, enriched_summary,
-      candidates: candidate_id (id, name, current_role, current_company, total_experience, location, technical_skills, resume_text),
+      candidate_id, job_id, ai_score, ai_recommendation, status, call_is_partial, bolna_status, call_duration_seconds, call_hangup_reason, verdict_json, enriched_summary, call_payload_json,
+      candidates: candidate_id (id, name, current_role, current_company, total_experience, total_experience_years, location, technical_skills, resume_text),
       jobs: job_id (id, title, client_name, city, location, experience_min_years, experience_max_years, salary_min, salary_max, salary_type, skills_must_have, skills_good_to_have, description)
     `)
     .eq("id", participantId)
@@ -1287,8 +1288,8 @@ async function enrichTranscriptAsync(
 
   if (!participant) return
 
-  const candidate = participant.candidates
-  const job = participant.jobs
+  const candidate = participant.candidates as any
+  const job = participant.jobs as any
   if (!candidate || !job) return
 
   // Never assign a default score to a call that didn't complete a proper
@@ -1329,12 +1330,36 @@ async function enrichTranscriptAsync(
       participant.call_hangup_reason
     )
   const isIncompleteCall = incompleteFlag && !substantiveInterruption
-  let enriched = await enrichTranscript(transcript, candidate, job, bolnaVerdict)
+
+  // Give the analysis the same two things the recruiter will compare: the plan
+  // the call was supposed to follow and the pre-call CV matrix. Without them the
+  // model can only summarise the transcript; it cannot say what was not asked or
+  // whether a CV claim held up.
+  const planAtCall = planFromUserData((participant as any).call_payload_json)
+  const { data: fitRow } = await supabaseAdmin
+    .from("candidate_job_fit")
+    .select("fit_score, fit_json")
+    .eq("job_id", job.id)
+    .eq("candidate_id", candidate.id)
+    .maybeSingle()
+  const fitAtCall = fitRow
+    ? {
+        ...((fitRow.fit_json || {}) as Record<string, unknown>),
+        fit_score: fitRow.fit_score ?? (fitRow.fit_json as any)?.fit_score,
+      }
+    : null
+  const enrichmentContext = {
+    plan: planAtCall,
+    fit: fitAtCall as any,
+    coverage: (existingVerdict._call_coverage as Record<string, unknown> | undefined) ?? null,
+  }
+
+  let enriched = await enrichTranscript(transcript, candidate, job, bolnaVerdict, enrichmentContext)
   if (!enriched) {
     // A silent null here is how call 2 kept a heuristic summary with no
     // analysis: nothing logged, nothing retried, nobody could tell.
     logger.warn("Transcript enrichment returned nothing — retrying once", { participantId })
-    enriched = await enrichTranscript(transcript, candidate, job, bolnaVerdict)
+    enriched = await enrichTranscript(transcript, candidate, job, bolnaVerdict, enrichmentContext)
   }
   if (!enriched) {
     logger.error("Transcript enrichment failed twice; keeping heuristic summary", { participantId })
@@ -1420,6 +1445,23 @@ async function enrichTranscriptAsync(
     derivedScore: applied?.score ?? null,
     replacedHeuristicScore: applied?.verdictJson._score_replaced_heuristic === true,
   })
+
+  // The grounded JD-CV vs interview matrix. This is deliberately a second,
+  // separate pass: the summary above is narrative, this is evidence. It never
+  // blocks or changes the call outcome, and it no-ops without a stored plan.
+  if (!isIncompleteCall && planAtCall && transcript.length >= 400) {
+    await analyzeAndStoreInterview({
+      participantId,
+      transcript,
+      candidate,
+      job,
+      plan: planAtCall,
+      fit: fitAtCall as any,
+      coverage: (existingVerdict._call_coverage as Record<string, unknown> | undefined) ?? null,
+      durationSeconds: Number(participant.call_duration_seconds || 0),
+      jobTitle: (job as any)?.title || null,
+    })
+  }
 }
 
 /**
