@@ -172,7 +172,7 @@ function Column({
         scrollRef.current = node
         setNodeRef(node)
       }}
-      className={`flex min-w-[360px] max-w-[460px] flex-1 basis-[400px] snap-start flex-col transition-opacity ${
+      className={`flex min-w-[300px] flex-1 basis-0 snap-start flex-col transition-opacity ${
         collapsed ? "" : "min-h-[440px]"
       }`}
     >
@@ -455,7 +455,7 @@ export function PipelineKanban({
           </button>
         </div>
 
-        <div className="-mx-1 flex snap-x items-stretch gap-3 overflow-x-auto px-1 pb-4">
+        <div className="-mx-1 flex snap-x items-stretch gap-4 overflow-x-auto px-1 pb-4">
           {visibleColumns.map((col) => (
             <Column
               key={col.id}

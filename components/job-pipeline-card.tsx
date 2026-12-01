@@ -294,7 +294,7 @@ export const PipelineCard = memo(function PipelineCard({
         if (e.button === 0) pressStart.current = { x: e.clientX, y: e.clientY }
       }}
       onClick={handleOpen}
-      className={`group relative rounded-xl border bg-white p-3 text-left shadow-sm transition-[border-color,box-shadow,opacity] dark:bg-zinc-900 ${
+      className={`group relative w-full min-w-0 rounded-xl border bg-white p-4 text-left shadow-sm transition-[border-color,box-shadow,opacity] dark:bg-zinc-900 ${
         isDragging
           ? "opacity-40"
           : pending
@@ -302,7 +302,7 @@ export const PipelineCard = memo(function PipelineCard({
             : "border-zinc-200 hover:border-zinc-300 hover:shadow dark:border-zinc-800 dark:hover:border-zinc-700"
       } ${draggable && !pending ? "cursor-grab active:cursor-grabbing" : ""}`}
     >
-      <div className="flex items-start gap-1.5">
+      <div className="flex min-w-0 items-start gap-2">
         {onToggleSelect && (
           <button
             type="button"
@@ -340,7 +340,7 @@ export const PipelineCard = memo(function PipelineCard({
             >
               {initials}
             </span>
-            <span className="min-w-0 flex-1 break-words text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">
+            <span className="min-w-0 flex-1 break-normal text-sm font-semibold leading-snug text-zinc-900 dark:text-zinc-50">
               {data.name}
             </span>
             {data.location && (
@@ -367,7 +367,7 @@ export const PipelineCard = memo(function PipelineCard({
           </div>
 
           {/* Row 2: current company + role */}
-          <p className="mt-1 break-words pl-[30px] text-[12px] leading-snug text-zinc-700 dark:text-zinc-300" title={data.company || undefined}>
+          <p className="mt-1 break-normal pl-[30px] text-[12px] leading-snug text-zinc-700 dark:text-zinc-300" title={data.company || undefined}>
             <span className="font-semibold">{data.company || "—"}</span>
             {data.role ? <span className="text-zinc-500 dark:text-zinc-400"> · {data.role}</span> : ""}
           </p>
@@ -378,14 +378,14 @@ export const PipelineCard = memo(function PipelineCard({
             </p>
           )}
           {data.experience && (
-            <p className="mt-0.5 break-words pl-[30px] text-[11px] leading-tight text-zinc-400 dark:text-zinc-500">
+            <p className="mt-0.5 break-normal pl-[30px] text-[11px] leading-tight text-zinc-400 dark:text-zinc-500">
               {data.experience}
             </p>
           )}
         </div>
 
         {/* Drag affordance + actions. Always reachable, quiet until hover. */}
-        <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 flex-wrap items-center gap-1">
           <GripVertical
             className="hidden h-3.5 w-3.5 text-zinc-300 opacity-0 transition-opacity group-hover:opacity-100 sm:block dark:text-zinc-600"
             aria-hidden
