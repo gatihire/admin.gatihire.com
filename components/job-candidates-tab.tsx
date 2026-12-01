@@ -643,8 +643,6 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
   const [lastNudge, setLastNudge] = useState<{ name: string; sent: boolean; message: string; at: Date } | null>(null)
   const [callingStarted, setCallingStarted] = useState(false)
   const [bulkStage, setBulkStage] = useState("ai_screen")
-  const [viewCallResultsCandidate, setViewCallResultsCandidate] = useState<string | null>(null)
-  const [viewCallResultsOpen, setViewCallResultsOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkNudgeMode, setBulkNudgeMode] = useState<"call_now" | "collect_info_first">("collect_info_first")
   const [resultParticipantId, setResultParticipantId] = useState<string | null>(null)
@@ -1384,8 +1382,8 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
   }
 
   /**
-   * Schedule a screening call for a candidate using the list's HrExactScheduleControl.
-   * Renders nothing if NEXT_PUBLIC_ENABLE_HR_EXACT_TIME_SCHEDULING is off.
+   * Refresh after the kanban card's controlled HrExactScheduleControl books or
+   * cancels a slot. The dialog itself lives inside the card (dropdown-triggered).
    */
   const scheduleCallCandidate = async (candidateId: string) => {
     // Called after a slot is booked/cancelled from the card's schedule dialog.
@@ -1400,9 +1398,10 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
   const viewCallResults = async (candidateId: string) => {
     const participantId = participantIdByCandidate[candidateId]
     if (!participantId) { toast({ title: "No screening record", description: "This candidate has no phone-screening entry yet", variant: "destructive" }); return }
-    // The PhoneScreeningResultsSheet will fetch call data using the participantId
-    setViewCallResultsCandidate(candidateId)
-    setViewCallResultsOpen(true)
+    // PhoneScreeningResultsSheet fetches by PARTICIPANT id, not candidate id.
+    // Reuse the List's sheet state so the card button and List button behave
+    // identically (recording, transcript, AI score, verdict, answers).
+    setResultParticipantId(participantId)
   };
 
   /**
@@ -2258,14 +2257,6 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
           participantId={resultParticipantId}
           open={!!resultParticipantId}
           onOpenChange={(open) => { if (!open) setResultParticipantId(null) }}
-          onReviewed={() => { fetchParticipants(); onRefresh() }}
-        />
-
-        {/* View call results sheet (from kanban card dropdown) */}
-        <PhoneScreeningResultsSheet
-          participantId={viewCallResultsCandidate}
-          open={viewCallResultsOpen}
-          onOpenChange={(open) => { if (!open) setViewCallResultsCandidate(null) }}
           onReviewed={() => { fetchParticipants(); onRefresh() }}
         />
 

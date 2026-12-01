@@ -64,7 +64,7 @@ import {
 import { MessageCircle, Phone, Send, CalendarClock, BarChart3 } from "lucide-react"
 import { HrExactScheduleControl } from "@/components/hr-exact-schedule-control"
 import { STAGE_SELECT_OPTIONS, type StageSelection } from "./job-pipeline-stages"
-import { type CallTruth } from "@/lib/call-truth"
+import { getCallTruth, type CallTruth } from "@/lib/call-truth"
 
 /**
  * The compact pipeline card.
@@ -298,6 +298,15 @@ export const PipelineCard = memo(function PipelineCard({
 
   const initials = (data.name || "?").trim().slice(0, 2).toUpperCase()
 
+  // Only a provider-confirmed completed screening has a result worth opening.
+  // getCallTruth also reports legacy `status === "completed"` rows as completed,
+  // but keeps cut-off/insufficient-evidence calls as "partial", so HR does not
+  // get a results button for a call that never really screened the candidate.
+  const callTruth = data.participant ? getCallTruth(data.participant) : null
+  const canViewCallResults = Boolean(
+    onViewCallResults && callTruth?.state === "completed",
+  )
+
   return (
     <div
       ref={setNodeRef}
@@ -382,7 +391,7 @@ export const PipelineCard = memo(function PipelineCard({
                 <button
                   type="button"
                   aria-label={`Contact ${data.name}`}
-                  title="Call, WhatsApp nudge, schedule or view results"
+                  title="Call, WhatsApp nudge or schedule a call"
                   onPointerDown={stopPointer}
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={stopKey}
@@ -421,15 +430,6 @@ export const PipelineCard = memo(function PipelineCard({
                     onSelect={(e) => { e.preventDefault(); suppressCardOpen(); setScheduleOpen(true) }}
                   >
                     <CalendarClock className="h-3.5 w-3.5 text-violet-600" /> Schedule call
-                  </DropdownMenuItem>
-                )}
-                {onViewCallResults && (
-                  <DropdownMenuItem
-                    className="gap-2 text-xs"
-                    disabled={nudgeBusy}
-                    onSelect={() => { suppressCardOpen(); onViewCallResults(data.candidateId) }}
-                  >
-                    <BarChart3 className="h-3.5 w-3.5 text-indigo-600" /> View call results
                   </DropdownMenuItem>
                 )}
                 {!data.phone && (
@@ -524,6 +524,30 @@ export const PipelineCard = memo(function PipelineCard({
           {data.ageLabel}
         </span>
       </div>
+
+      {/* SECTION 4 — CALL RESULTS: visible on the card face for completed calls.
+          HR can open the recording/transcript/score directly, without first
+          opening the detail modal or hunting through the contact dropdown. */}
+      {canViewCallResults && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onPointerDown={stopPointer}
+            onKeyDown={stopKey}
+            onClick={(e) => {
+              e.stopPropagation()
+              suppressCardOpen()
+              onViewCallResults?.(data.candidateId)
+            }}
+            aria-label={`View call results for ${data.name}`}
+            title="Open recording, transcript, AI score and verdict"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-900/40"
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            View results
+          </button>
+        </div>
+      )}
 
       {/* Controlled schedule dialog — NO standalone button; opened from dropdown */}
       {data.participant?.id && (
