@@ -66,8 +66,8 @@ Existing matches are never overwritten by this pass.
 - `GET /api/jobs/[id]/auto-nudge?minScore=70` — dry run. Returns eligible count,
   no-phone count, already-contacted count, the top 20 names, `matchCount`
   (persisted match rows; 0 means matching never ran), and `bestPercent` (the
-  job's highest score regardless of the threshold). Requires
-  `jobs.view`-equivalent staff auth.
+  job's highest score regardless of the threshold). Requires staff auth with
+  `jobs.edit` or `jobs.post`.
 - `POST /api/jobs/[id]/auto-nudge` — enqueue a run. Body:
   `{ "minScore"?: number, "inline"?: boolean, "force"?: boolean }`.
   `inline: true` runs one batch synchronously and returns the result.
