@@ -887,6 +887,13 @@ export function hasViewableCallResult(
       p.ai_summary ||
       p.verdict_json ||
       p.call_ended_at ||
-      truth.terminal,
+      p.call_started_at ||
+      (Number(p.call_attempts) > 0) ||
+      (Number(p.retry_count) > 0) ||
+      p.last_attempt_at ||
+      truth.terminal ||
+      // Any participant that actually went through a call attempt (placed,
+      // failed, partial, no-answer, voicemail) carries a result to review.
+      ["failed", "failed_partial", "completed", "no_answer", "busy", "voicemail", "partial"].includes(String(p.status || "").toLowerCase()),
   )
 }
