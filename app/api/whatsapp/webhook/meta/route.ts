@@ -19,6 +19,9 @@ import { getWhatsAppService, getOwnWhatsAppNumbers } from "@/lib/whatsapp"
 import { scheduleOrPlaceCall, prepareScheduleOffer, markScheduleOffer } from "@/lib/scheduled-call"
 import { classifyIntent } from "@/lib/ai-intent-classifier"
 import { toE164 } from "@/lib/phone"
+
+/** Meta's wa_id / sender is always a full international number without "+". */
+const intl = (n: string) => toE164(/^\s*\+/.test(n) ? n : `+${String(n).replace(/\D/g, "")}`)
 import { appendThreadEntry, describeTemplate, recordInboundText, recordOutboundText } from "@/lib/whatsapp-thread"
 
 // The coalescing window plus intent classification plus pre-screen evaluation
@@ -202,7 +205,7 @@ async function handleIncomingMessage(message: any, contact: any) {
   // rather than after the candidate said anything. It reads like the candidate
   // kept asking to be scheduled; it was us answering ourselves.
   const ownNumbers = await getOwnWhatsAppNumbers()
-  if (ownNumbers.length && phoneNumber && ownNumbers.includes(toE164(phoneNumber))) {
+  if (ownNumbers.length && phoneNumber && ownNumbers.includes(intl(phoneNumber))) {
     logger.info("Ignoring WhatsApp message from our own number", {
       phoneNumber,
       messageType,
@@ -232,7 +235,7 @@ async function handleIncomingMessage(message: any, contact: any) {
   }
   // Canonical E.164 comparison — the fast indexed path once phone_e164 is
   // backfilled (send and lookup then share the exact same canonical form).
-  const senderE164 = toE164(phoneNumber)
+  const senderE164 = intl(phoneNumber)
 
   let participant = null
   let findError = null

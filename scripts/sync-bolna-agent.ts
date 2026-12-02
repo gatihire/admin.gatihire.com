@@ -8,20 +8,24 @@
  *
  *   npx tsx --env-file=.env.local scripts/sync-bolna-agent.ts
  */
-import { buildBolnaAgentPayload, updateBolnaAgent } from "../lib/bolna"
+import { buildBolnaAgentPayload, updateBolnaAgent, internationalAgentId } from "../lib/bolna"
 
 const apiKey = process.env.BOLNA_API_KEY
-const agentId = process.env.BOLNA_AGENT_ID
+// `international` syncs the English-only agent used for numbers outside India.
+const international = process.argv[2] === "international"
+const agentId = international ? internationalAgentId() : process.env.BOLNA_AGENT_ID
 const webhookBase = process.env.PHONE_SCREENING_WEBHOOK_BASE
 
 if (!apiKey) throw new Error("BOLNA_API_KEY is not set")
 if (!agentId) throw new Error("BOLNA_AGENT_ID is not set")
 if (!webhookBase) throw new Error("PHONE_SCREENING_WEBHOOK_BASE is not set")
 
-const language = (process.argv[2] as "hinglish" | "english" | undefined) || "hinglish"
+const language = international
+  ? "english"
+  : (process.argv[2] as "hinglish" | "english" | undefined) || "hinglish"
 
 async function main() {
-  const payload = buildBolnaAgentPayload(webhookBase!, { language })
+  const payload = buildBolnaAgentPayload(webhookBase!, { language, international })
 
   console.log(`Syncing agent ${agentId} (${language})…`)
   const result = await updateBolnaAgent(agentId!, {
@@ -50,14 +54,18 @@ async function main() {
   const taskConfig = task?.task_config || {}
   const liveBlob = JSON.stringify(live)
 
-  const checks: [string, boolean, string][] = [
+  const checks = [
     ["prompt under 8k chars", livePrompt.length < 8000, `${livePrompt.length} chars`],
-    ["never ask language preference", livePrompt.includes("Never ask which language they prefer"), "prompt"],
+    ["never ask language preference", international || livePrompt.includes("Never ask which language they prefer"), "prompt"],
     ["closing gate (9 questions)", livePrompt.includes("at least 9 questions"), "prompt"],
     ["adaptive tracks", livePrompt.includes("ADAPT") && livePrompt.includes("STRETCH TOPIC"), "prompt"],
-    ["English default, one switch", livePrompt.includes("English by default, one switch at most"), "prompt"],
+    international
+      ? ["English only", livePrompt.includes("LANGUAGE — English only") && !livePrompt.includes("one switch at most"), "prompt"]
+      : ["English default, one switch", livePrompt.includes("English by default, one switch at most"), "prompt"],
     ["early-exit closing", livePrompt.includes("Thank you for walking me through your work"), "prompt"],
-    ["Sarvam transcriber", process.env.BOLNA_TRANSCRIBER === "deepgram" || transcriber.provider === "sarvam", `provider=${transcriber.provider}`],
+    international
+      ? ["Deepgram English transcriber", transcriber.provider === "deepgram" && transcriber.language === "en", `provider=${transcriber.provider}/${transcriber.language}`]
+      : ["Sarvam transcriber", process.env.BOLNA_TRANSCRIBER === "deepgram" || transcriber.provider === "sarvam", `provider=${transcriber.provider}`],
     ["warm-up question", livePrompt.includes("what does a normal day look like"), "prompt"],
     ["unfinished-answer rule", livePrompt.includes("If the answer sounds unfinished"), "prompt"],
     ["strict hangup rule", String(taskConfig.call_cancellation_prompt || "").includes("Ending without first saying a closing line is never allowed"), "call_cancellation_prompt"],
@@ -76,7 +84,7 @@ async function main() {
   ]
 
   let failed = false
-  for (const [name, ok, where] of checks) {
+  for (const [name, ok, where] of checks as [string, boolean, string][]) {
     console.log(`${ok ? "OK  " : "FAIL"} ${name} (${where})`)
     if (!ok) failed = true
   }

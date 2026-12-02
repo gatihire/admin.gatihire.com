@@ -169,3 +169,34 @@ test("strong candidates have a stretch topic to extend into", () => {
   assert.ok(r.plan.stretch, r.warnings.join("\n"))
   assert.match(BOLNA_MASTER_PROMPT, /STRETCH TOPIC/)
 })
+
+test("phones: never invent +91 for a foreign number", async () => {
+  const { toE164, dialCodeForLocation } = await import("../lib/phone")
+  // The 2 Dec shape: South African local number stored as "+91 0…".
+  assert.equal(toE164("+910821234567", dialCodeForLocation("Cape Town, South Africa")), "+27821234567")
+  assert.equal(toE164("+910821234567"), "", "unknown country is rejected, not dialled in India")
+  assert.equal(toE164("082 123 4567", "27"), "+27821234567")
+  assert.equal(toE164("333 123 4567", dialCodeForLocation("Milano, Italy")), "+393331234567")
+  assert.equal(toE164("+27 82 123 4567"), "+27821234567")
+  // Indian numbers unchanged.
+  assert.equal(toE164("9876543210"), "+919876543210")
+  assert.equal(toE164("+91-98765 43210"), "+919876543210")
+  assert.equal(toE164("09876543210"), "+919876543210")
+  assert.equal(dialCodeForLocation("Hoedspruit, Limpopo"), "27")
+})
+
+test("routing: Indian numbers use the main agent, others the English-only international agent", async () => {
+  const { agentIdForRecipient, BOLNA_MASTER_PROMPT_INTERNATIONAL } = await import("../lib/bolna")
+  process.env.BOLNA_AGENT_ID = "main-agent"
+  delete process.env.BOLNA_AGENT_ID_INTERNATIONAL
+  assert.equal(agentIdForRecipient("+919876543210"), "main-agent")
+  assert.equal(agentIdForRecipient("+27821234567"), "61356893-9178-4ca8-ab2a-17b64152c513")
+  assert.equal(agentIdForRecipient("+393331234567"), "61356893-9178-4ca8-ab2a-17b64152c513")
+  assert.match(BOLNA_MASTER_PROMPT_INTERNATIONAL, /LANGUAGE — English only/)
+  assert.doesNotMatch(BOLNA_MASTER_PROMPT_INTERNATIONAL, /Switch to Hinglish/)
+  const p: any = buildBolnaAgentPayload("https://example.com", { international: true })
+  const tr = p.agent_config.tasks[0].tools_config.transcriber
+  assert.equal(tr.provider, "deepgram")
+  assert.equal(tr.language, "en")
+  assert.match(tr.keywords, /citrus/)
+})

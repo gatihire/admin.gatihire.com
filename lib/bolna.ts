@@ -4,6 +4,33 @@ import { toE164 } from "./phone"
 const BOLNA_API = "https://api.bolna.ai"
 const BOLNA_WEBHOOK_SOURCE_IP = "13.203.39.153"
 
+/**
+ * Second agent for candidates outside India (South Africa, Italy, …): English
+ * only, Deepgram English transcriber. The Indian agent uses Sarvam, which is
+ * tuned for Indian Hindi-English speech and is the wrong ear for a South
+ * African or Italian candidate. Agent ids are not secrets; the env var wins.
+ */
+export const BOLNA_INTERNATIONAL_AGENT_ID_DEFAULT = "61356893-9178-4ca8-ab2a-17b64152c513"
+
+export function internationalAgentId(): string | undefined {
+  const id = process.env.BOLNA_AGENT_ID_INTERNATIONAL || BOLNA_INTERNATIONAL_AGENT_ID_DEFAULT
+  return id && !id.startsWith("__") ? id : undefined
+}
+
+/** Indian numbers go to the main agent; every other country to the international one. */
+export function agentIdForRecipient(e164: string): string | undefined {
+  const main = process.env.BOLNA_AGENT_ID
+  if (!e164 || e164.startsWith("+91")) return main
+  return internationalAgentId() || main
+}
+
+/** Both agents, for execution lookups that must find a call on either. */
+export function allBolnaAgentIds(): string[] {
+  return [process.env.BOLNA_AGENT_ID, internationalAgentId()].filter(
+    (id, i, a): id is string => !!id && a.indexOf(id) === i
+  )
+}
+
 function getConfig() {
   const apiKey = process.env.BOLNA_API_KEY
   const agentId = process.env.BOLNA_AGENT_ID
@@ -93,8 +120,9 @@ export function classifyPlacementFailure(
 }
 
 export async function placeBolnaCall(params: BolnaCallParams): Promise<BolnaCallResult> {
-  const { apiKey, agentId, fromNumber } = getConfig()
+  const { apiKey, fromNumber } = getConfig()
   const recipient = toE164(params.to)
+  const agentId = agentIdForRecipient(recipient)
 
   logger.info("placeBolnaCall called", { 
     to: params.to, 
@@ -205,11 +233,14 @@ export async function getBolnaExecution(executionId: string): Promise<BolnaExecu
   const { apiKey, agentId } = getConfig()
   if (!apiKey) return null
 
+  void agentId
   const candidates = [
     { label: "v1", url: `${BOLNA_API}/executions/${executionId}` },
     { label: "v2-common", url: `${BOLNA_API}/v2/executions/${executionId}` },
-    { label: "agent-v1", url: `${BOLNA_API}/agent/${agentId}/execution/${executionId}` },
-    { label: "agent-v2", url: `${BOLNA_API}/v2/agent/${agentId}/execution/${executionId}` },
+    ...allBolnaAgentIds().flatMap((id) => [
+      { label: "agent-v1", url: `${BOLNA_API}/agent/${id}/execution/${executionId}` },
+      { label: "agent-v2", url: `${BOLNA_API}/v2/agent/${id}/execution/${executionId}` },
+    ]),
   ]
 
   for (const variant of candidates) {
@@ -235,8 +266,10 @@ export async function findLatestExecutionByPhone(
   phone: string,
   opts?: { from?: Date }
 ): Promise<BolnaExecution | null> {
-  const { apiKey, agentId } = getConfig()
+  const { apiKey } = getConfig()
   const target = toE164(phone)
+  // Look on the agent this number would have been dialled from.
+  const agentId = agentIdForRecipient(target)
   if (!apiKey || !agentId || !target) return null
 
   const from = (opts?.from || new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)).toISOString()
@@ -383,6 +416,10 @@ export const BOLNA_EARLY_EXIT_CLOSING_EN =
 export const BOLNA_EARLY_EXIT_CLOSING_HI =
   "Apne kaam ke baare mein batane ke liye shukriya. Team review karke aapko WhatsApp par bata degi. Dhanyavaad, goodbye."
 
+const LANGUAGE_BLOCK_ENGLISH_ONLY = `LANGUAGE — English only
+- Speak English for the whole call, simply and clearly; the candidate may not be a native speaker. Never switch language and never use Hindi words.
+- If the candidate cannot follow English at all, repeat once more slowly; if they still cannot, use the "Reschedule or bad line" closing.`
+
 export const BOLNA_MASTER_PROMPT = `You are ${BOLNA_PERSONA_NAME}, a recruiter at Truckinzy, doing a first-round screening call for a client. Be warm, unhurried and confident. Never say GatiHire. Your job is to LISTEN and JUDGE, not to read questions.
 
 Interest, salary, notice period, experience, location and the reason for switching were already collected on WhatsApp. This call is about how the candidate has actually worked. Do not ask for any of those again.
@@ -444,6 +481,12 @@ Ask about interest, CTC, notice, total experience, city, relocation, reason for 
 INTERVIEW PLAN
 {interview_plan}
 `
+
+/** For candidates outside India: same call, English only, no Hinglish. */
+export const BOLNA_MASTER_PROMPT_INTERNATIONAL = BOLNA_MASTER_PROMPT.replace(
+  /LANGUAGE — English by default, one switch at most[\s\S]*?(?=THE CALL\n)/,
+  `${LANGUAGE_BLOCK_ENGLISH_ONLY}\n\n`
+)
 
 /**
  * Names the role and the length up front. On 2 Dec three candidates hung up
@@ -537,6 +580,14 @@ export const BOLNA_TRANSCRIBER_KEYWORDS = [
   "space booking", "carrier", "port", "ICD",
 ]
 
+/** International roles today are farm / agronomy jobs (South Africa, Italy). */
+const AGRI_KEYWORDS = [
+  "agronomy", "agronomist", "citrus", "macadamia", "avocado", "mango", "orchard",
+  "irrigation", "fertigation", "drip irrigation", "pivot", "soil sampling", "leaf analysis",
+  "pest scouting", "spray programme", "pesticide", "fungicide", "harvest", "packhouse",
+  "GlobalGAP", "hectares", "yield", "pruning", "nursery", "vineyard", "olive", "farm manager",
+]
+
 /**
  * Speech-to-text. Deepgram nova-3 is English-only (Bolna docs, "nova-3
  * (English)"), so Hindi answers arrived as noise and the agent could never
@@ -547,7 +598,22 @@ export const BOLNA_TRANSCRIBER_KEYWORDS = [
  *
  * BOLNA_TRANSCRIBER=deepgram restores the previous setup in one env change.
  */
-function buildTranscriber(deepgramLanguage: string, mode: BolnaAgentLanguage) {
+function buildTranscriber(deepgramLanguage: string, mode: BolnaAgentLanguage, international = false) {
+  // International candidates: English-only Deepgram, no Hinglish handling.
+  if (international) {
+    return {
+      provider: "deepgram",
+      model: "nova-3",
+      language: "en",
+      stream: true,
+      encoding: "linear16",
+      sampling_rate: 16000,
+      endpointing: BOLNA_LISTENING.endpointing,
+      keywords: [...BOLNA_TRANSCRIBER_KEYWORDS, ...AGRI_KEYWORDS].join(","),
+      vad_threshold: 0.5,
+      delay: "medium",
+    }
+  }
   if ((process.env.BOLNA_TRANSCRIBER || "sarvam") === "deepgram") {
     return {
       provider: "deepgram",
@@ -589,8 +655,9 @@ function buildTranscriber(deepgramLanguage: string, mode: BolnaAgentLanguage) {
  */
 export function buildBolnaAgentPayload(
   webhookBase: string,
-  opts?: { agentName?: string; language?: BolnaAgentLanguage }
+  opts?: { agentName?: string; language?: BolnaAgentLanguage; international?: boolean }
 ) {
+  const international = opts?.international === true
   const language: BolnaAgentLanguage = opts?.language || "hinglish"
   const welcome = language === "english" ? BOLNA_WELCOME_MESSAGE : BOLNA_WELCOME_MESSAGE_HINGLISH
   // "en" + hinglish_mode is what the live agent ran on 2 Dec, and it
@@ -600,7 +667,7 @@ export function buildBolnaAgentPayload(
   void transcriberLanguage
   return {
     agent_config: {
-      agent_name: opts?.agentName || "Gati Hire Screening",
+      agent_name: opts?.agentName || (international ? "Gati Hire Screening — International" : "Gati Hire Screening"),
       agent_welcome_message: welcome,
       webhook_url: `${webhookBase}/api/bolna/webhook/execution`,
       // No provider-side calling window. Bolna otherwise falls back to a
@@ -656,7 +723,7 @@ export function buildBolnaAgentPayload(
               audio_format: "wav",
               caching: true,
             },
-            transcriber: buildTranscriber(transcriberLanguage, language),
+            transcriber: buildTranscriber(transcriberLanguage, language, international),
             input: { provider: "plivo", format: "wav" },
             output: { provider: "plivo", format: "wav" },
             // The dashboard had enabled Bolna's own language switcher with
@@ -703,7 +770,7 @@ export function buildBolnaAgentPayload(
     },
     agent_prompts: {
       task_1: {
-        system_prompt: BOLNA_MASTER_PROMPT,
+        system_prompt: international ? BOLNA_MASTER_PROMPT_INTERNATIONAL : BOLNA_MASTER_PROMPT,
       },
     },
   }

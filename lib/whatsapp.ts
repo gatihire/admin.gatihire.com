@@ -199,7 +199,7 @@ export async function getOwnWhatsAppNumbers(): Promise<string[]> {
     )
     if (!res.ok) return selfNumbersCache?.nums ?? []
     const json: any = await res.json()
-    const nums = [toE164(json?.display_phone_number)].filter(Boolean)
+    const nums = [toE164(String(json?.display_phone_number || "").trim().startsWith("+") ? json?.display_phone_number : `+${String(json?.display_phone_number || "").replace(/\D/g, "")}`)].filter(Boolean)
     selfNumbersCache = { nums, at: Date.now() }
     return nums
   } catch {

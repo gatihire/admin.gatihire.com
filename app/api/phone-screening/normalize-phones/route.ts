@@ -3,7 +3,7 @@ export const runtime = "nodejs"
 
 import { supabaseAdmin } from "@/lib/supabase"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
-import { toE164, resolvePhone } from "@/lib/phone"
+import { toE164, resolvePhone, dialCodeForLocation } from "@/lib/phone"
 
 // Backfill candidates.phone_e164 so the Meta webhook lookup can use the fast
 // indexed path and send/lookup always share the canonical number.
@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
 
   const { data: rows, error } = await supabaseAdmin
     .from("candidates")
-    .select("id,phone,phone_e164")
+    .select("id,phone,phone_e164,location")
     .or(`phone_e164.is.null,phone_e164.eq.`)
     .not("phone", "is", null)
     .order("updated_at", { ascending: false })
@@ -64,7 +64,7 @@ export async function POST(request: NextRequest) {
     if (!id || !raw) continue
 
     try {
-      const deterministic = toE164(raw)
+      const deterministic = toE164(raw, dialCodeForLocation((row as any)?.location))
       let e164 = deterministic || null
       let usedLlm = false
 

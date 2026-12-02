@@ -520,7 +520,7 @@ EXTRACT THESE FIELDS WITH HIGH ACCURACY:
 {
   "name": "Full name (required - must be extracted from resume header or personal details)",
   "email": "Email address if found (look for @ symbol)",
-  "phone": "Phone number with country code if available (look for patterns like +91, 10 digits)",
+  "phone": "Phone number exactly as written in the resume. Keep a country code only if the resume shows one (+91, +27, +39...). Never add a country code yourself — candidates can be outside India.",
   "currentRole": "Current job title/position (most recent work experience)",
   "currentCompany": "Current employer company name (most recent work experience)",
   "location": "Current location (city, state, country) - look for address or location fields",
@@ -2826,7 +2826,7 @@ EXTRACT THESE FIELDS WITH HIGH ACCURACY:
 {
   "name": "Full name (required - must be extracted from resume header or personal details)",
   "email": "Email address if found (look for @ symbol)",
-  "phone": "Phone number with country code if available (look for patterns like +91, 10 digits)",
+  "phone": "Phone number exactly as written in the resume. Keep a country code only if the resume shows one (+91, +27, +39...). Never add a country code yourself — candidates can be outside India.",
   "currentRole": "Current job title/position (most recent work experience)",
   "currentCompany": "Current employer company name (most recent work experience)",
   "location": "Current location (city, state, country) - look for address or location fields",
