@@ -2,6 +2,7 @@ import { supabase, supabaseAdmin, Database } from './supabase'
 import { ComprehensiveCandidateData } from './types'
 import { BUCKET_NAME, deleteFileFromSupabase, uploadFileToSupabase } from './supabase-storage-utils'
 import { toE164, dialCodeForLocation } from './phone'
+import { emailForInsert, shareStrongLocationToken } from './candidate-identity'
 
 type CandidateRow = Database['public']['Tables']['candidates']['Row']
 type CandidateInsert = Database['public']['Tables']['candidates']['Insert']
@@ -154,7 +155,9 @@ export class SupabaseCandidateService {
   private static mapCandidateToInsert(candidate: Omit<ComprehensiveCandidateData, 'id'>): CandidateInsert {
     return {
       name: candidate.name,
-      email: (candidate.email || '').trim().toLowerCase(),
+      // Never write "" here: the unique index on email means a second
+      // contact-less resume would fail with `Key (email)=() already exists`.
+      email: emailForInsert(candidate.email),
       phone: candidate.phone || null,
       phone_e164: toE164(candidate.phone, dialCodeForLocation((candidate as any).location)),
       date_of_birth: candidate.dateOfBirth || null,
@@ -1140,7 +1143,25 @@ export class SupabaseCandidateService {
       }
 
       const row = (data || [])[0]
-      return row ? this.mapRowToCandidate(row) : null
+      if (row) return this.mapRowToCandidate(row)
+
+      // The same person often words their location differently across resume
+      // versions ("Limpopo, South Africa" vs "Marble Hall, Limpopo"). Fall back
+      // to the same name plus a meaningful shared place name, but only when it
+      // identifies exactly one candidate — otherwise a common name could merge
+      // two different people.
+      const { data: sameName, error: sameNameError } = await supabase
+        .from('candidates')
+        .select('*')
+        .ilike('name', n.replace(/[%_]/g, '\\$&'))
+        .limit(5)
+
+      if (sameNameError) return null
+
+      const matches = (sameName || []).filter((candidate) =>
+        shareStrongLocationToken(candidate.location, l),
+      )
+      return matches.length === 1 ? this.mapRowToCandidate(matches[0]) : null
     } catch (e) {
       return null
     }
