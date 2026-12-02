@@ -106,7 +106,7 @@ export async function GET(
     // section can show which jobs the candidate is in pipeline for.
     const { data: applications, error: appError } = await supabaseAdmin
       .from('applications')
-      .select('job_id, status, applied_at, jobs!inner(title, subtitle)')
+      .select('job_id, status, applied_at, jobs!inner(title)')
       .eq('candidate_id', candidateId)
       .order('applied_at', { ascending: false })
 
