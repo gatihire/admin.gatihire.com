@@ -627,7 +627,9 @@ export function buildBolnaAgentPayload(
                 model: process.env.BOLNA_LLM_MODEL || "gpt-6-luna",
                 reasoning_effort: "low",
                 max_tokens: 170,
-                temperature: 0.3,
+                // Bolna rejects anything but 1 for reasoning models
+                // ("For reasoning models, temperature must be 1").
+                temperature: /^(gpt-[5-9]|o\d)/.test(process.env.BOLNA_LLM_MODEL || "gpt-6-luna") ? 1 : 0.3,
                 top_p: 0.9,
                 top_k: 0,
                 min_p: 0.1,
