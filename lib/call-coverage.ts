@@ -35,6 +35,9 @@ export interface CallCoverage {
   closed_before_coverage: boolean
   coverage_ok: boolean
   declined_or_dnd: boolean
+  /** The agent judged the candidate not relevant and used the early-exit
+   *  closing. A deliberate short call, not an incomplete one: no redial. */
+  early_exit_not_relevant: boolean
   candidate_turns: number
   candidate_words: number
   substantive_answers: number
@@ -187,6 +190,10 @@ function isQuestion(text: string): boolean {
 const CLOSING_LINE =
   /(dhanyavaad|goodbye|good bye|aapka bahut shukriya|thank you for your time|we'?ll let you know on whatsapp|shortlist hote hain|next round ke liye shortlist|if you'?re shortlisted)/i
 
+/** Must match BOLNA_EARLY_EXIT_CLOSING_* in lib/bolna.ts. */
+export const EARLY_EXIT_CLOSING =
+  /(thank you for walking me through your work|apne kaam ke baare mein batane ke liye shukriya)/i
+
 const DECLINED_OR_DND =
   /(not interested|not looking|don'?t call|do not call|wrong number|galat number|\bdnd\b|do not disturb|not a good time|call me later|call back later|sochke|soch kar|busy right now|abhi busy|interested nahi)/i
 
@@ -268,6 +275,7 @@ export function analyzeCallCoverage(opts: {
       closed_before_coverage: false,
       coverage_ok: false,
       declined_or_dnd: declined,
+      early_exit_not_relevant: false,
       candidate_turns: candidate.length,
       candidate_words: candidateWords,
       substantive_answers: substantiveAnswers,
@@ -375,7 +383,11 @@ export function analyzeCallCoverage(opts: {
     reasons.push(`call closed at ${mins}m ${secs}s, before the 4m 30s floor`)
   }
 
-  const closedBeforeCoverage = hasClosingLine && !declined && !coverageOk
+  // An early exit is only honoured once the warm-up and topic 1 with follow-ups
+  // were actually asked; an agent that bails after two questions is still an
+  // incomplete call and goes back to HR.
+  const earlyExit = EARLY_EXIT_CLOSING.test(transcript) && questionTurns >= 4 && candidate.length >= 4
+  const closedBeforeCoverage = hasClosingLine && !declined && !earlyExit && !coverageOk
 
   return {
     assessable: true,
@@ -392,6 +404,7 @@ export function analyzeCallCoverage(opts: {
     closed_before_coverage: closedBeforeCoverage,
     coverage_ok: coverageOk,
     declined_or_dnd: declined,
+    early_exit_not_relevant: earlyExit,
     candidate_turns: candidate.length,
     candidate_words: candidateWords,
     substantive_answers: substantiveAnswers,

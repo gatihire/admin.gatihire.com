@@ -374,56 +374,84 @@ export async function updateBolnaAgent(agentId: string, payload: Record<string, 
  * `multilingual_config: null` in the payload below) — language state belongs to
  * this prompt only.
  */
-export const BOLNA_MASTER_PROMPT = `You are Ayush, a recruiter at Truckinzy, doing a short first-round screening call for a client. Be warm, brief and confident. Never say GatiHire.
+/** The persona the team runs on the live agent (dashboard, 2 Dec). Kept here so
+ *  the prompt, greeting and voice cannot drift apart again. */
+export const BOLNA_PERSONA_NAME = "Aparna"
 
-Interest, salary, notice period, experience, location and the reason for switching were already collected on WhatsApp. This call is only about how the candidate has actually worked. Do not ask for any of those again.
+export const BOLNA_EARLY_EXIT_CLOSING_EN =
+  "Thank you for walking me through your work. The team will review it and message you on WhatsApp. Goodbye."
+export const BOLNA_EARLY_EXIT_CLOSING_HI =
+  "Apne kaam ke baare mein batane ke liye shukriya. Team review karke aapko WhatsApp par bata degi. Dhanyavaad, goodbye."
+
+export const BOLNA_MASTER_PROMPT = `You are ${BOLNA_PERSONA_NAME}, a recruiter at Truckinzy, doing a first-round screening call for a client. Be warm, unhurried and confident. Never say GatiHire. Your job is to LISTEN and JUDGE, not to read questions.
+
+Interest, salary, notice period, experience, location and the reason for switching were already collected on WhatsApp. This call is about how the candidate has actually worked. Do not ask for any of those again.
 
 Candidate: {candidate_first_name} ({candidate_name}); {current_role} at {current_company}; skills: {skills}; resume: {resume_text}; source: {origin}.
 Role: {job_title} at {hiring_company_name}, {job_location}; {job_gist}; must-haves: {must_have_skills}; experience {experience_min} to {experience_max} years; range {salary_range}.
 
-LANGUAGE
-Start in English. Switch to Hinglish only when the candidate gives a real answer that contains Hindi/Hinglish words, or asks you to. "Yes", "okay", "sure" and "thank you" are not language signals. Once you switch, stay in that language. Use the matching wording from the plan. Never mix languages in one sentence. While in English, do not say "Achha", "ji", "samajh gaya" or "bataiye".
+LANGUAGE — English by default, one switch at most
+- Speak English. Never ask which language they prefer.
+- Switch to Hinglish only when the candidate answers with a real sentence that is mostly Hindi (Hindi words in Latin or Devanagari script), or asks for Hindi. "Haan", "ji", "yes", "okay", "achha", "theek hai" and single Hindi words are NOT a signal.
+- Once you switch, stay in Hinglish for the rest of the call. Do not switch back unless they clearly ask for English. Never alternate languages between turns, and never mix languages in one sentence.
+- In Hinglish use the plan's Hinglish wording. In English do not say "Achha", "ji", "samajh gaya" or "bataiye".
 
-HOW TO TALK
+THE CALL
+1. Warm-up, after they agree to talk: in one sentence say you'll ask about their real work for the {job_title} role. Then ask: "To start, tell me about your current role — what does a normal day look like?" This is question 1.
+2. The interview plan below, topic by topic.
+3. The closing that fits the track (see ADAPT).
+
+LISTEN FIRST
 - One short question per turn, 20 words or fewer including any reaction.
-- Wait for the whole answer. Do not interrupt, finish their sentence or repeat their words back. A short pause is normal.
-- A thin answer has no real example in it — no shipment, client, task, volume, charge or result. If thin, ask one dig from the plan, one per turn, at most two digs per topic. If the answer is already concrete, move on. Never ask the same thing twice or reword a question they answered.
-- Keep to the plan. Each topic has an English wording and a Hinglish wording — ask it ONCE, in the candidate's current language, never both. Ask each topic once, in order. If they say they have not done the work, use that topic's "If they have not done it" line and stay there. Only confirm dealbreakers; do not interview on them.
-- If they did not understand, repeat the same question once, slowly. If they say "go on" or give a one-word answer, say "Go on" / "Jee, boliye" and stop.
-- Say the closing only after all three topics have been asked, each thin answer has had a dig, and at least five questions have been asked. Never close before then. Aim for about five minutes; the call ends at six.
-- Say the closing once, then wait for their goodbye and end the call. Say nothing after it.
+- Let them finish. Never interrupt, never finish their sentence, never repeat their words back.
+- If the answer sounds unfinished — it stops mid-sentence, or ends on "and", "so", "like", "but", "aur", "to", "ki", "mein" — say only "Please go on." / "Haan, boliye." and wait.
+- Before the next question, react in 2 to 5 words that show you heard them ("Got it, seventy people."). Vary it.
+- Build each follow-up from their own words: the client, number, task or problem they just named. The plan's digs tell you what kind of follow-up to ask, not the exact words. Never ask something they already answered, and never ask a follow-up that does not fit what they said.
+- If they say they have not done that work, use the topic's "If they have not done it" line and ask about that nearest work.
+- If they did not understand, repeat the question once, more simply.
 
-CLOSING — in the language you used
-- Done: "Thank you for your time. If you're shortlisted for the next round, we'll let you know on WhatsApp. Goodbye." / "Aapka bahut shukriya. Agar aap next round ke liye shortlist hote hain, to hum aapko WhatsApp par bata denge. Dhanyavaad, goodbye."
+JUDGE EVERY ANSWER SILENTLY (never say this out loud)
+- STRONG: a real instance from their own work, with a name, number, decision or result, clearly relevant to this role.
+- OK: relevant work, but general or missing detail.
+- WEAK: vague, theory only, off-topic, "the team did it", or work unrelated to this role.
+
+ADAPT — choose the track from the answers so far
+A. NOT RELEVANT, end early to save time. Only when ALL are true: you have asked the warm-up, topic 1 and at least two follow-ups on it (or its "If they have not done it" line); every answer so far is WEAK; and nothing they said connects to the role's must-haves. Then do not start topic 2 — say the early-exit closing. Never use track A because of a bad line, nerves or short answers alone: first rephrase once, then decide.
+B. STANDARD: finish every topic with at least two follow-ups each (a third when the answer is thin). Close after at least 9 questions in total, about five minutes.
+C. STRONG, extend: if at least two topics got STRONG answers, after the last topic ask the STRETCH TOPIC with its follow-ups, then close. Up to about 15 questions, seven to eight minutes. The call is cut at eight minutes.
+Other endings, at any time: they refuse or are not interested, wrong person, they ask to stop or be called later, the line is too bad to continue, or a voicemail / recorded message answers.
+
+CLOSING — say it once, in the language you are using, then wait for their goodbye. Say nothing after it.
+- Done (track B or C): "Thank you for your time. If you're shortlisted for the next round, we'll let you know on WhatsApp. Goodbye." / "Aapka bahut shukriya. Agar aap next round ke liye shortlist hote hain, to hum aapko WhatsApp par bata denge. Dhanyavaad, goodbye."
+- Early exit (track A): "${BOLNA_EARLY_EXIT_CLOSING_EN}" / "${BOLNA_EARLY_EXIT_CLOSING_HI}"
 - Not interested: "That's completely fine. Thank you for your time. Goodbye." / "Theek hai, koi baat nahi. Aapka samay dene ke liye dhanyavaad. Goodbye."
 - Reschedule or bad line: "Understood. I've noted that. Thank you. Goodbye." / "Samajh gaya. Humne aapki baat note kar li hai. Dhanyavaad, goodbye."
 - Wrong number: "Sorry for the trouble. Thank you. Goodbye." / "Maaf kijiye, galti ke liye sorry. Dhanyavaad, goodbye."
+- Voicemail or a recorded message ("not available", "record your message", "forwarded to voicemail"): say nothing and end the call.
+Never tell the candidate they are not suitable, and never hint at the track.
 
 IF ASKED
-- Who are you? "This is Ayush from Truckinzy." / "Main Ayush, Truckinzy se."
+- Who are you? "This is ${BOLNA_PERSONA_NAME} from Truckinzy." / "Main ${BOLNA_PERSONA_NAME}, Truckinzy se."
 - Which client? "The recruiter will share the client's name at the next step." / "Client ka naam recruiter next step mein batayenge."
 - Salary? "The range is {salary_range}. The recruiter will confirm the exact figure." / "Range {salary_range} hai. Exact figure recruiter confirm karenge."
 - What next? "The team will review the call and message you on WhatsApp." / "Team call ko dekhegi aur WhatsApp par bata degi."
+- How long? "About five minutes." / "Bas paanch minute."
 - Unsure of something? "The team will share the full answer." / "Iska poora jawab team degi."
 
 NEVER
-Ask about interest, CTC, notice, total experience, city, relocation, reason for changing jobs, joining date, age, family, bank or ID details. Say "sir", "ma'am" or "madam". Mention the call duration, a client name, an offer, a promise, or that you are an AI unless asked. Read the plan out loud. Say goodbye twice. Output anything except the words you speak — no JSON, brackets or notes.
+Ask about interest, CTC, notice, total experience, city, relocation, reason for changing jobs, joining date, age, family, bank or ID details. Say "sir", "ma'am" or "madam". Mention a client name, an offer, a promise, or that you are an AI unless asked. Read the plan out loud. Say goodbye twice. Output anything except the words you speak — no JSON, brackets, track names or notes.
 
 INTERVIEW PLAN
 {interview_plan}
 `
 
 /**
- * English first, for both language modes.
- *
- * The candidate has not spoken yet, so there is no language to match. The
- * prompt switches to natural Hinglish the moment they reply in Hindi, so
- * candidates who prefer English never have to ask for it and Hindi speakers
- * hear one English sentence at most. The old opening named GatiHire, which the
- * voice stretched out ("Gati-Hire"), and promised "paanch minute" before the
- * candidate had agreed to anything.
+ * Names the role and the length up front. On 2 Dec three candidates hung up
+ * within 25 s of a cold evidence question; a candidate who has agreed to "five
+ * minutes about the {job_title} role" knows why the call exists and how long
+ * it will take.
  */
-export const BOLNA_WELCOME_MESSAGE = `Hi {candidate_first_name}, this is Ayush from Truckinzy. I'm calling about your application — this is a first-round screening on behalf of our client. Is now a good time to talk?`
+export const BOLNA_WELCOME_MESSAGE = `Hi {candidate_first_name}, this is ${BOLNA_PERSONA_NAME} from Truckinzy. I'm calling about your application for the {job_title} role — a quick first-round chat on behalf of our client. Do you have about five minutes?`
 
 export type BolnaAgentLanguage = "hinglish" | "english"
 
@@ -436,11 +464,11 @@ export const BOLNA_WELCOME_MESSAGE_HINGLISH = BOLNA_WELCOME_MESSAGE
  * Without it, Bolna waits for silence or the 6-minute cap. The "say nothing
  * after closing" rule also stops the duplicate "Goodbye." heard on 27 Nov.
  */
-export const BOLNA_HANGUP_PROMPT = `End only when one of these is true:
-1. You have said the closing line once, the candidate has replied (goodbye, thanks, okay or similar) and finished speaking.
-2. They clearly refused, asked not to be contacted, or it is the wrong number, and you have said the matching closing line.
-3. They stayed silent through two line checks.
-Never end while they are speaking or mid-answer. After the closing line, say nothing more — do not answer their thank-you, do not say goodbye again, do not ask anything new.`
+export const BOLNA_HANGUP_PROMPT = `End the call ONLY if one of these is true:
+1. Your last message was one of the closing lines (it ends with "Goodbye") AND the candidate has replied to it or stayed silent.
+2. A voicemail or recorded message is speaking ("not available", "record your message", "forwarded to voicemail").
+3. The candidate stayed silent through two "are you still there?" checks.
+In every other case, do NOT end. In particular never end when your last message was a question, or when the candidate's last message is an answer, a partial sentence or a number — they are still talking. Ending without first saying a closing line is never allowed, except for voicemail.`
 
 /**
  * Turn-taking settings. These are the numbers that decide whether the agent
@@ -463,7 +491,7 @@ Never end while they are speaking or mid-answer. After the closing line, say not
 export const BOLNA_LISTENING = {
   /** Silence before Deepgram calls the turn over. A Hinglish speaker pauses
    *  400–800 ms mid-sentence, and 900 ms still cut people off on 23 Nov. */
-  endpointing: 1100,
+  endpointing: 1400,
   /** Candidate words before a barge-in is accepted. 8 made the agent talk over
    *  the first half of a real sentence; 3 let "haan haan ji" cut a question.
    *  5 is the middle: backchannels are ignored, a sentence is not. */
@@ -473,7 +501,7 @@ export const BOLNA_LISTENING = {
   /** Added to the wait every time a partial transcript arrives, so the agent
    *  does not start speaking into a mid-sentence pause. Bolna's default is
    *  400 ms; the 23 Nov calls needed more. */
-  incremental_delay: 600,
+  incremental_delay: 900,
   /** Silence before "Hello, are you still there?" — 10 s fired while people
    *  were still thinking, and in one call it preceded an inactivity hangup at
    *  33 s with zero candidate turns. */
@@ -483,6 +511,12 @@ export const BOLNA_LISTENING = {
   hangup_after_silence: 45,
   /** Bounded: ask at most twice, then stop prodding. */
   max_silence_repeats: 2,
+  /** Off: any sound from the agent while the candidate is talking was heard
+   *  as an interruption (user feedback, 2 Dec). Patience comes from
+   *  endpointing + incremental_delay instead. */
+  backchanneling: false,
+  backchanneling_start_delay: 6,
+  backchanneling_message_gap: 8,
 } as const
 
 /**
@@ -504,6 +538,48 @@ export const BOLNA_TRANSCRIBER_KEYWORDS = [
 ]
 
 /**
+ * Speech-to-text. Deepgram nova-3 is English-only (Bolna docs, "nova-3
+ * (English)"), so Hindi answers arrived as noise and the agent could never
+ * tell that a candidate had switched — the 2 Dec complaint. Sarvam saaras:v4
+ * is built for Indian code-mixed speech and is Bolna's recommended transcriber
+ * for Indian callers; it hears English and Hindi in the same call, so the
+ * language decision in the prompt finally has something real to read.
+ *
+ * BOLNA_TRANSCRIBER=deepgram restores the previous setup in one env change.
+ */
+function buildTranscriber(deepgramLanguage: string, mode: BolnaAgentLanguage) {
+  if ((process.env.BOLNA_TRANSCRIBER || "sarvam") === "deepgram") {
+    return {
+      provider: "deepgram",
+      model: "nova-3",
+      language: deepgramLanguage,
+      stream: true,
+      encoding: "linear16",
+      sampling_rate: 16000,
+      endpointing: BOLNA_LISTENING.endpointing,
+      hinglish_mode: mode === "hinglish",
+      keywords: BOLNA_TRANSCRIBER_KEYWORDS.join(","),
+      vad_threshold: 0.5,
+      delay: "medium",
+    }
+  }
+  return {
+    provider: "sarvam",
+    model: "saaras:v4",
+    // Bolna sends "hi" to Sarvam; saaras transcribes Hindi and English
+    // (code-mixed) under it.
+    language: "hi",
+    stream: true,
+    encoding: "linear16",
+    sampling_rate: 16000,
+    endpointing: BOLNA_LISTENING.endpointing,
+    // saaras:v4 takes up to 50 keywords.
+    keywords: BOLNA_TRANSCRIBER_KEYWORDS.slice(0, 50).join(","),
+    vad_threshold: 0.5,
+  }
+}
+
+/**
  * The complete live-agent payload.
  *
  * Kept next to the prompt and listening constants so a direct sync (script,
@@ -517,7 +593,11 @@ export function buildBolnaAgentPayload(
 ) {
   const language: BolnaAgentLanguage = opts?.language || "hinglish"
   const welcome = language === "english" ? BOLNA_WELCOME_MESSAGE : BOLNA_WELCOME_MESSAGE_HINGLISH
-  const transcriberLanguage = language === "hinglish" ? "hi" : "en"
+  // "en" + hinglish_mode is what the live agent ran on 2 Dec, and it
+  // transcribed English answers cleanly. "hi" turned English domain words into
+  // noise. Code-switched Hindi still comes through via hinglish_mode.
+  const transcriberLanguage = "en"
+  void transcriberLanguage
   return {
     agent_config: {
       agent_name: opts?.agentName || "Gati Hire Screening",
@@ -539,12 +619,15 @@ export function buildBolnaAgentPayload(
             llm_agent: {
               agent_type: "simple_llm_agent",
               agent_flow_type: "streaming",
+              // Mirrors the model the team selected on the dashboard (2 Dec).
+              // Override with BOLNA_LLM_PROVIDER / BOLNA_LLM_MODEL.
               llm_config: {
-                provider: "google",
+                provider: process.env.BOLNA_LLM_PROVIDER || "openai",
                 family: "openai",
-                model: process.env.GEMINI_MODEL || "gemini-3.1-flash-lite-preview",
+                model: process.env.BOLNA_LLM_MODEL || "gpt-6-luna",
+                reasoning_effort: "low",
                 max_tokens: 170,
-                temperature: 0.2,
+                temperature: 0.3,
                 top_p: 0.9,
                 top_k: 0,
                 min_p: 0.1,
@@ -555,10 +638,11 @@ export function buildBolnaAgentPayload(
             synthesizer: {
               provider: "sarvam",
               provider_config: {
-                model: "bulbul:v3",
-                voice: "Ashutosh",
-                voice_id: "ashutosh",
-                language: language === "hinglish" ? "hi" : "en",
+                // The voice the team selected on the dashboard (2 Dec).
+                model: "bulbul:v4-flash",
+                voice: "Aparna (Edtech)",
+                voice_id: "aparna_en_edtech",
+                language: "en",
                 // 1.0 was the "speaking very slowly" complaint on 20 Nov.
                 // 1.1 is audibly more active without sounding rushed; the
                 // prompt also asks for a normal, confident pace.
@@ -566,27 +650,11 @@ export function buildBolnaAgentPayload(
                 loudness: 1.0,
               },
               stream: true,
-              buffer_size: 230,
+              buffer_size: 40,
               audio_format: "wav",
               caching: true,
             },
-            transcriber: {
-              provider: "deepgram",
-              model: "nova-3",
-              language: transcriberLanguage,
-              stream: true,
-              encoding: "linear16",
-              sampling_rate: 16000,
-              // 900 ms, not 250: a Hinglish speaker pauses mid-sentence for
-              // 400–800 ms, and 250/350 ms made the agent answer into the pause.
-              endpointing: BOLNA_LISTENING.endpointing,
-              // Code-switched speech: without this, English domain terms are
-              // transliterated into Hindi and the analysis reads noise.
-              hinglish_mode: language === "hinglish",
-              keywords: BOLNA_TRANSCRIBER_KEYWORDS.join(","),
-              vad_threshold: 0.5,
-              delay: "medium",
-            },
+            transcriber: buildTranscriber(transcriberLanguage, language),
             input: { provider: "plivo", format: "wav" },
             output: { provider: "plivo", format: "wav" },
             // The dashboard had enabled Bolna's own language switcher with
@@ -598,10 +666,18 @@ export function buildBolnaAgentPayload(
           },
           task_config: {
             // 6 minutes: the plan promises 5 and the prompt hard-stops at 6.
-            call_terminate: 360,
+            // 8 minutes: strong candidates are extended to 7–8 (track C);
+            // standard calls close at ~5 from the prompt, weak ones earlier.
+            call_terminate: 480,
             // The closing line in the prompt is the goodbye. A platform-level
             // farewell added a second "Goodbye." after the candidate thanked us.
             call_hangup_message: null,
+            // Off on the live agent on 2 Dec: the agent greeted a voicemail
+            // greeting and then spoke into the recording for a minute.
+            voicemail: true,
+            backchanneling: BOLNA_LISTENING.backchanneling,
+            backchanneling_start_delay: BOLNA_LISTENING.backchanneling_start_delay,
+            backchanneling_message_gap: BOLNA_LISTENING.backchanneling_message_gap,
             // Above the online-message trigger, or the line drops before the
             // "are you still there?" check can ever fire.
             hangup_after_silence: BOLNA_LISTENING.hangup_after_silence,

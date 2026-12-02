@@ -1,0 +1,171 @@
+/**
+ * Regressions from the 2 Dec 2026 calls: every Gemini plan was rejected by the
+ * validator, every call ran on the generic template, no call passed 2 minutes,
+ * and one call was hung up by the agent while the candidate was mid-answer.
+ */
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import {
+  validateInterviewPlan,
+  buildTemplatePlan,
+  toBolnaUserData,
+  MAX_DIGS_PER_TOPIC,
+  type InterviewPlan,
+} from "../lib/interview-plan"
+import {
+  buildBolnaAgentPayload,
+  BOLNA_MASTER_PROMPT,
+  BOLNA_HANGUP_PROMPT,
+  BOLNA_WELCOME_MESSAGE,
+} from "../lib/bolna"
+
+function topic(id: string, ask_en: string, ask: string, digs: [string, string][]) {
+  return {
+    id,
+    label: id,
+    source: "jd_must_have",
+    must_have: true,
+    order: 1,
+    ask,
+    ask_en,
+    digs: digs.map(([prompt_en, prompt], i) => ({ key: `d${i}`, prompt, prompt_en })),
+    strong: "real instance",
+    weak: "theory only",
+    resume_hook: null,
+    if_no_experience: "Yeh nahi kiya to kaun sa milta-julta kaam kiya?",
+    if_no_experience_en: "If not, which similar work have you done?",
+  }
+}
+
+const geminiLikePlan = {
+  version: 3,
+  job_id: "j1",
+  generated_at: new Date().toISOString(),
+  language: "bilingual",
+  topics: [
+    topic("breakdown", "Which one major vehicle breakdown did you handle last month?", "Pichle mahine kaun sa bada breakdown handle kiya?", [
+      // Exact digs rejected on 2 Dec for "names no real instance".
+      ["How many technicians were involved in that repair?", "Us repair mein kitne technician the?"],
+      ["What technical check did you perform yourself in that case?", "Us case mein aapne khud kaun sa check kiya?"],
+      ["How long did it take to get that vehicle back on the road?", "Gaadi wapas road par kitne din mein aayi?"],
+    ]),
+    topic("pm", "Which vehicle's preventive maintenance did you plan last quarter?", "Pichle quarter kis gaadi ka preventive maintenance plan kiya?", [
+      ["Which parts were replaced during that maintenance?", "Us maintenance mein kaun se parts badle?"],
+      // Over-long and a process question: must be dropped, not sink the plan.
+      ["How did you decide the whole schedule for every single vehicle in the entire fleet that year?", "Poora schedule kaise decide kiya?"],
+    ]),
+  ],
+  dealbreakers: [],
+} as unknown as InterviewPlan
+
+test("follow-ups that refer back to the answer are accepted", () => {
+  const r = validateInterviewPlan(geminiLikePlan, { clientNames: [], allowedText: "" })
+  assert.equal(r.ok, true, r.errors.join("\n"))
+  assert.equal(r.plan.topics[0].digs.length, 3)
+})
+
+test("one bad dig is dropped instead of rejecting the plan", () => {
+  const r = validateInterviewPlan(geminiLikePlan, { clientNames: [], allowedText: "" })
+  const pm = r.plan.topics.find((t) => t.id === "pm")!
+  assert.ok(pm.digs.every((d) => !/whole schedule/.test(d.prompt_en || "")))
+  assert.ok(pm.digs.length >= 2, "topped up with universal follow-ups")
+  assert.ok(r.warnings.some((w) => w.startsWith("dig dropped")))
+})
+
+test("template never says shipment to a non-logistics role, or internship to an experienced hire", () => {
+  const plan = buildTemplatePlan(
+    { id: "j", title: "HR Manager", skills_must_have: ["HR Operations", "Payroll Management"] } as any,
+    { id: "c", current_role: "Service Manager", total_experience_years: 17, resume_text: "" } as any
+  )
+  const spoken = plan.topics.flatMap((t) => [t.ask_en, ...t.digs.map((d) => d.prompt_en)]).join(" ")
+  assert.doesNotMatch(spoken, /shipment/i)
+  assert.doesNotMatch(spoken, /internship/i)
+  for (const t of plan.topics) assert.equal(t.digs.length, MAX_DIGS_PER_TOPIC)
+})
+
+test("a plan can carry enough questions for a 4.5–5.5 minute call", () => {
+  // warm-up + 3 asks + 2 follow-ups minimum per topic must clear the 9-question gate
+  assert.ok(MAX_DIGS_PER_TOPIC >= 3)
+  assert.ok(1 + 3 + 3 * 2 >= 9)
+  assert.match(BOLNA_MASTER_PROMPT, /at least 9 questions/)
+  assert.match(BOLNA_MASTER_PROMPT, /at least two follow-ups each/)
+})
+
+test("the agent cannot hang up mid-answer", () => {
+  assert.match(BOLNA_HANGUP_PROMPT, /never end when your last message was a question/i)
+  assert.match(BOLNA_HANGUP_PROMPT, /Ending without first saying a closing line is never allowed/)
+})
+
+test("live payload: voicemail on, no platform goodbye, patient listening", () => {
+  const p: any = buildBolnaAgentPayload("https://example.com")
+  const task = p.agent_config.tasks[0]
+  assert.equal(task.task_config.voicemail, true)
+  assert.equal(task.task_config.call_hangup_message, null)
+  assert.equal(task.task_config.call_terminate, 480)
+  assert.notEqual(task.task_config.backchanneling, true, "no agent sounds while the candidate talks")
+  assert.ok(task.tools_config.transcriber.endpointing >= 1400)
+  assert.ok(task.task_config.incremental_delay >= 900)
+})
+
+test("greeting names the role and never renders an empty name", () => {
+  assert.match(BOLNA_WELCOME_MESSAGE, /\{job_title\}/)
+  assert.equal(toBolnaUserData({ candidate_name: "sujal zore" }).candidate_first_name, "Sujal")
+  assert.equal(toBolnaUserData({ job_title: "x" }).candidate_first_name, "there")
+  assert.equal(toBolnaUserData({ candidate_first_name: "Prince" }).candidate_first_name, "Prince")
+})
+
+test("language: English default, never asks, switches once", () => {
+  assert.match(BOLNA_MASTER_PROMPT, /Never ask which language they prefer/)
+  assert.match(BOLNA_MASTER_PROMPT, /stay in Hinglish for the rest of the call/)
+  assert.doesNotMatch(BOLNA_WELCOME_MESSAGE, /Hindi|English/)
+  const p: any = buildBolnaAgentPayload("https://example.com")
+  // nova-3 is English-only; Hindi must reach the LLM as words, not noise.
+  assert.equal(p.agent_config.tasks[0].tools_config.transcriber.provider, "sarvam")
+})
+
+test("adaptive: early exit is a finished call, not an incomplete one", async () => {
+  const { analyzeCallCoverage } = await import("../lib/call-coverage")
+  const plan = buildTemplatePlan(
+    { id: "j", title: "HR Manager", skills_must_have: ["HR Operations"] } as any,
+    { id: "c", total_experience_years: 6 } as any
+  )
+  const transcript = [
+    "assistant: Hi Ravi, this is Aparna from Truckinzy. Do you have about five minutes?",
+    "user: yes",
+    "assistant: To start, tell me about your current role — what does a normal day look like?",
+    "user: i do photography shoots for weddings",
+    "assistant: Tell me about one recent piece of work in HR Operations.",
+    "user: no i have not done that",
+    "assistant: That's fine — which closest piece of work have you done?",
+    "user: only photography",
+    "assistant: What volume or how many people were involved?",
+    "user: just me",
+    "assistant: What was the result?",
+    "user: client was happy",
+    "assistant: Thank you for walking me through your work. The team will review it and message you on WhatsApp. Goodbye.",
+    "user: bye",
+  ].join("\n")
+  const c = analyzeCallCoverage({ transcript, plan, durationSec: 140 })
+  assert.equal(c.early_exit_not_relevant, true)
+  assert.equal(c.closed_before_coverage, false, "must not be redialled as incomplete")
+})
+
+test("adaptive: an early exit after two questions is still incomplete", async () => {
+  const { analyzeCallCoverage } = await import("../lib/call-coverage")
+  const plan = buildTemplatePlan({ id: "j", title: "HR Manager", skills_must_have: ["HR Operations"] } as any, null)
+  const transcript = [
+    "assistant: To start, tell me about your current role — what does a normal day look like?",
+    "user: hmm",
+    "assistant: Thank you for walking me through your work. The team will review it and message you on WhatsApp. Goodbye.",
+  ].join("\n")
+  const c = analyzeCallCoverage({ transcript, plan, durationSec: 40 })
+  assert.equal(c.early_exit_not_relevant, false)
+})
+
+test("strong candidates have a stretch topic to extend into", () => {
+  const plan = buildTemplatePlan({ id: "j", title: "Store Incharge", skills_must_have: ["Inventory"] } as any, null)
+  assert.ok(plan.stretch?.ask_en)
+  const r = validateInterviewPlan(plan, { clientNames: [], allowedText: "" })
+  assert.ok(r.plan.stretch, r.warnings.join("\n"))
+  assert.match(BOLNA_MASTER_PROMPT, /STRETCH TOPIC/)
+})

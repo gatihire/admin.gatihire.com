@@ -60,6 +60,8 @@ export interface InterviewCoverage {
   duration_seconds: number
   coverage_ok: boolean
   ratio: number
+  /** Agent ended early because the answers were not relevant to the role. */
+  early_exit?: boolean
 }
 
 export type InterviewRecommendation =
@@ -440,6 +442,7 @@ function computeCoverage(
     duration_seconds: Number(input.durationSeconds || 0),
     coverage_ok: topicsPlanned > 0 && topicsAsked >= topicsPlanned && topicsWithEvidence >= topicsPlanned,
     ratio,
+    early_exit: stored.early_exit_not_relevant === true,
   }
 }
 
@@ -450,6 +453,10 @@ function computeRecommendation(
 ): InterviewRecommendation {
   const contradiction = items.some((item) => item.grounded && item.status === "contradicted" && (item.cv_status === "met" || item.strength === 0))
   if (contradiction) return "no"
+  // The agent stopped because the answers did not fit the role. If the
+  // evidence agrees, that is a clear "no" — not a hold for HR to chase. If the
+  // evidence disagrees (score 60+), fall through so a human looks at it.
+  if (coverage.early_exit && evidenceScore < 60) return "no"
   if (coverage.ratio < 0.67 || coverage.duration_seconds < 90) return "hold_insufficient_evidence"
   if (evidenceScore >= 75) return "strong_yes"
   if (evidenceScore >= 60) return "yes"

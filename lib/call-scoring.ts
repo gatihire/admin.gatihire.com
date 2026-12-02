@@ -52,7 +52,7 @@ export const VERDICT_SCORES: Record<string, { score: number; recommendation: Sco
  * here because the scorer has to recognise "this call ended because we stopped
  * it" as distinct from "this call broke".
  */
-export const SCREENING_HARD_CAP_SECONDS = 360
+export const SCREENING_HARD_CAP_SECONDS = 480
 
 /** Provider duration is rounded and lands a second or two either side of the
  *  cap, so a call is treated as capped when it reaches the cap within 15s. */

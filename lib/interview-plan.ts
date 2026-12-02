@@ -33,14 +33,16 @@ export const HARD_CAP_SECONDS = SCREENING_HARD_CAP_SECONDS
  * at ~33s an exchange is 6.6 minutes — the plan promised five and could not
  * deliver it. 3 x (1 + 2) = 9 questions is about five minutes.
  */
-export const MAX_DIGS_PER_TOPIC = 2
+export const MAX_DIGS_PER_TOPIC = 3
 export const MAX_ASK_WORDS = 15
-export const MAX_DIG_WORDS = 12
+export const MAX_DIG_WORDS = 14
 export const MAX_DEALBREAKER_WORDS = 12
 export const MAX_BRIDGE_WORDS = 12
+const DEFAULT_BRIDGE = "Theek hai — sabse milta-julta kaun sa kaam kiya hai?"
+const DEFAULT_BRIDGE_EN = "That's fine — which closest piece of work have you done?"
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.1-flash-lite-preview"
-export const PLAN_PROMPT_VERSION = "interview-plan-v3"
+export const PLAN_PROMPT_VERSION = "interview-plan-v4"
 
 export interface InterviewPlanDig {
   key: string
@@ -99,6 +101,9 @@ export interface InterviewPlan {
     max_digs_per_topic: number
   }
   topics: InterviewPlanTopic[]
+  /** Asked only when the candidate is strong, to extend the call to 7–8 min.
+   *  Kept out of `topics` so coverage and scoring never count it as missed. */
+  stretch?: InterviewPlanTopic | null
   dealbreakers: InterviewPlanDealbreaker[]
 }
 
@@ -164,7 +169,7 @@ const BANNED_ASK: { re: RegExp; label: string }[] = [
  * candidate answers with theory or "aisa hi hota hai".
  */
 const EVIDENCE_ANCHOR =
-  /(\bkis\b|\bkisi\b|\bkaun|\bkitn|\bexample\b|\bmisal\b|\bek baar\b|\bpichl|\blast\b|\brecent\b|\binternship\b|\btraining\b|\bus\s+(shipment|client|case|order|vendor|project|role|task|ticket|invoice|deal)\b|\bkaun sa\b|\bwhich\b|\bwhat\b|\bspecific\b|\binstance\b|\bone\b|\ba real\b|\btell me about a\b|\bdescribe (a|one|the)\b)/i
+  /(\bkis\b|\bkisi\b|\bkaun|\bkitn|\bexample\b|\bmisal\b|\bek baar\b|\bpichl|\blast\b|\brecent\b|\binternship\b|\btraining\b|\bus\s+(shipment|client|case|order|vendor|project|role|task|ticket|invoice|deal)\b|\bkaun sa\b|\bwhich\b|\bwhat\b|\bspecific\b|\binstance\b|\bone\b|\ba real\b|\btell me about (a|one|the|your)\b|\bhow (many|much|long|big)\b|\bdescribe (a|one|the)\b)/i
 
 const ENGLISH_CLOSED_ASK =
   /^\s*(do|does|did|have|has|are|is|can|could|would|will|were|was)\s+(you|your)\b/i
@@ -201,7 +206,8 @@ function checkAsk(
   clientNames: (string | null | undefined)[],
   allowedText: string,
   maxWords = MAX_ASK_WORDS,
-  lang: "hinglish" | "english" = "hinglish"
+  lang: "hinglish" | "english" = "hinglish",
+  opts: { requireAnchor?: boolean } = {}
 ): string[] {
   const errors: string[] = []
   if (wordCount(ask) > maxWords) {
@@ -210,7 +216,11 @@ function checkAsk(
   if ((ask.match(/\?/g) || []).length > 1) {
     errors.push(`stacked question (more than one "?"): ${ask}`)
   }
-  if (!EVIDENCE_ANCHOR.test(ask)) {
+  // Only a topic's opening ask needs its own anchor. A dig or bridge follows the
+  // candidate's answer and points back at it ("that repair", "us issue"); on
+  // 1–2 Dec requiring an anchor there rejected every Gemini plan and every call
+  // ran on the template.
+  if (opts.requireAnchor !== false && !EVIDENCE_ANCHOR.test(ask)) {
     errors.push(`ask names no real instance (which/last/one shipment, client, task): ${ask}`)
   }
   if (lang === "english") {
@@ -269,7 +279,7 @@ function checkAsk(
 export function validateInterviewPlan(
   plan: InterviewPlan,
   ctx: PlanValidationContext = {}
-): { ok: boolean; errors: string[]; plan: InterviewPlan } {
+): { ok: boolean; errors: string[]; warnings: string[]; plan: InterviewPlan } {
   const errors: string[] = []
   const clientNames = [...(ctx.clientNames || []), "Truckinzy", "GatiHire"]
   const allowedText = ctx.allowedText || ""
@@ -282,66 +292,101 @@ export function validateInterviewPlan(
   const seenIds = new Set<string>()
   const topics: InterviewPlanTopic[] = []
 
-  for (const raw of rawTopics) {
+  // Salvage, do not discard. One over-long dig used to reject the whole plan,
+  // and two rejections in a row dropped the call onto the generic template
+  // ("Which shipment or client did you use HR Operations for?"). Now:
+  //  - a bad dig or bridge is dropped / replaced and recorded as a warning;
+  //  - a topic whose own ask breaks a rule is dropped;
+  //  - the plan only fails when fewer than 2 good topics survive.
+  const warnings: string[] = []
+  const DIG_OPTS = { requireAnchor: false }
+  let stretch: InterviewPlanTopic | null = null
+  const toCheck: { raw: any; isStretch: boolean }[] = [
+    ...rawTopics.map((raw) => ({ raw, isStretch: false })),
+    ...(plan.stretch ? [{ raw: plan.stretch as any, isStretch: true }] : []),
+  ]
+  for (const { raw, isStretch } of toCheck) {
     const ask = String(raw?.ask || "").trim()
     const askEn = String(raw?.ask_en || "").trim()
     const label = String(raw?.label || "").trim()
     if (!ask) {
-      errors.push("topic has no ask")
+      warnings.push("topic dropped: no ask")
       continue
     }
-    errors.push(...checkAsk(ask, clientNames, allowedText))
-    // The call starts in English. A plan with only Hinglish wording is why an
-    // English-speaking candidate heard "Achha, shukriya" after saying "yes".
-    if (!askEn) errors.push(`topic has no English ask: ${label || ask}`)
-    else errors.push(...checkAsk(askEn, clientNames, allowedText, MAX_ASK_WORDS, "english"))
+    const askErrors = [
+      ...checkAsk(ask, clientNames, allowedText),
+      // The call starts in English. A plan with only Hinglish wording is why an
+      // English-speaking candidate heard "Achha, shukriya" after saying "yes".
+      ...(askEn
+        ? checkAsk(askEn, clientNames, allowedText, MAX_ASK_WORDS, "english")
+        : [`topic has no English ask: ${label || ask}`]),
+    ]
+    if (askErrors.length) {
+      warnings.push(`${isStretch ? "stretch" : "topic"} dropped (${label || ask}): ${askErrors.join("; ")}`)
+      if (!isStretch) errors.push(...askErrors)
+      continue
+    }
 
-    const digs = (Array.isArray(raw.digs) ? raw.digs : [])
-      .map((d) => ({
+    const digs: InterviewPlanDig[] = []
+    for (const d of Array.isArray(raw.digs) ? raw.digs : []) {
+      const dig = {
         key: slug(String(d?.key || "dig")),
         prompt: String(d?.prompt || "").trim(),
         prompt_en: String(d?.prompt_en || "").trim() || undefined,
-      }))
-      .filter((d) => d.prompt)
-      .slice(0, MAX_DIGS_PER_TOPIC)
-    if (digs.length === 0) errors.push(`topic has no digs: ${label || ask}`)
-    for (const d of digs) {
-      // A dig is spoken on its own turn, so it must pass the same rules as an
-      // ask: one question, open shape, no client name, no procedure ask. This
-      // was the gap that let "Kya kiya aapne Tally ERP.9 ka use karke financial
-      // reports generate karne ke liye?" ship — and collect "हां जी हां जी हां जी".
-      errors.push(...checkAsk(d.prompt, clientNames, allowedText, MAX_DIG_WORDS))
-      if (!d.prompt_en) errors.push(`dig has no English wording: ${d.prompt}`)
-      else errors.push(...checkAsk(d.prompt_en, clientNames, allowedText, MAX_DIG_WORDS, "english"))
+      }
+      if (!dig.prompt) continue
+      // A dig is spoken on its own turn, so it passes the same shape rules as
+      // an ask (one question, open, no client name, no procedure ask) — except
+      // the instance anchor, because it refers back to the answer just given.
+      const digErrors = [
+        ...checkAsk(dig.prompt, clientNames, allowedText, MAX_DIG_WORDS, "hinglish", DIG_OPTS),
+        ...(dig.prompt_en
+          ? checkAsk(dig.prompt_en, clientNames, allowedText, MAX_DIG_WORDS, "english", DIG_OPTS)
+          : [`dig has no English wording: ${dig.prompt}`]),
+      ]
+      if (digErrors.length) {
+        warnings.push(`dig dropped: ${digErrors.join("; ")}`)
+        continue
+      }
+      digs.push(dig)
+      if (digs.length >= MAX_DIGS_PER_TOPIC) break
+    }
+    // Every topic keeps at least the universal follow-ups, so the agent always
+    // has something to probe a thin answer with.
+    for (const fallback of COMMON_DIGS) {
+      if (digs.length >= 2) break
+      if (!digs.some((d) => d.key === fallback.key)) digs.push(fallback)
     }
 
     // Every topic needs a bridge for "I have not done this". Without it the
     // agent abandoned the topic and the call became a three-question checklist.
-    const bridge = String(raw?.if_no_experience || "").trim()
-    const bridgeEn = String(raw?.if_no_experience_en || "").trim()
-    if (!bridge) errors.push(`topic has no if_no_experience bridge: ${label || ask}`)
-    else errors.push(...checkAsk(bridge, clientNames, allowedText, MAX_BRIDGE_WORDS))
-    if (!bridgeEn) errors.push(`topic has no English if_no_experience bridge: ${label || ask}`)
-    else errors.push(...checkAsk(bridgeEn, clientNames, allowedText, MAX_BRIDGE_WORDS, "english"))
-
-    const strong = String(raw?.strong || "").trim()
-    const weak = String(raw?.weak || "").trim()
-    if (!strong) errors.push(`topic has no strong signal: ${label || ask}`)
-    if (!weak) errors.push(`topic has no weak signal: ${label || ask}`)
-    if (strong && strong.toLowerCase() === weak.toLowerCase()) {
-      errors.push(`strong and weak are identical: ${label || ask}`)
+    let bridge = String(raw?.if_no_experience || "").trim()
+    let bridgeEn = String(raw?.if_no_experience_en || "").trim()
+    const bridgeErrors = [
+      ...(bridge ? checkAsk(bridge, clientNames, allowedText, MAX_BRIDGE_WORDS, "hinglish", DIG_OPTS) : ["missing"]),
+      ...(bridgeEn
+        ? checkAsk(bridgeEn, clientNames, allowedText, MAX_BRIDGE_WORDS, "english", DIG_OPTS)
+        : ["missing"]),
+    ]
+    if (bridgeErrors.length) {
+      warnings.push(`bridge replaced (${label || ask}): ${bridgeErrors.join("; ")}`)
+      bridge = DEFAULT_BRIDGE
+      bridgeEn = DEFAULT_BRIDGE_EN
     }
+
+    const strong = String(raw?.strong || "").trim() || "Names a real instance, a number, and their own action"
+    const weak = String(raw?.weak || "").trim() || "Only theory or 'the team did it', no instance"
 
     let id = slug(String(raw?.id || label || ask))
     if (seenIds.has(id)) id = `${id}_${topics.length + 1}`
     seenIds.add(id)
 
-    topics.push({
+    const built: InterviewPlanTopic = {
       id,
       label: label || ask,
       source:
         raw?.source === "resume_claim" || raw?.source === "manual" ? raw.source : "jd_must_have",
-      must_have: raw?.must_have !== false,
+      must_have: isStretch ? false : raw?.must_have !== false,
       order: Number(raw?.order) || topics.length + 1,
       ask,
       ask_en: askEn || undefined,
@@ -351,7 +396,9 @@ export function validateInterviewPlan(
       resume_hook: raw?.resume_hook ? String(raw.resume_hook) : null,
       if_no_experience: bridge || undefined,
       if_no_experience_en: bridgeEn || undefined,
-    })
+    }
+    if (isStretch) stretch = built
+    else topics.push(built)
   }
 
   // Easy to hard: the resume-claim test always goes last, never first.
@@ -366,6 +413,19 @@ export function validateInterviewPlan(
   for (const raw of Array.isArray(plan.dealbreakers) ? plan.dealbreakers.slice(0, 3) : []) {
     const confirm = String(raw?.confirm || "").trim()
     if (!confirm) continue
+    // Gemini copied the prompt's "HMV licence" example into an HR Manager plan
+    // (2 Dec). A dealbreaker must come from the job: at least one of its
+    // content words has to appear in the JD/skills text.
+    const dbWords = `${raw?.label || ""} ${confirm}`
+      .toLowerCase()
+      .replace(/licen[cs]e/g, "licen")
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3 && !/^(aapke|paas|hai|have|you|your|the|valid|kya|with|na)$/.test(w))
+    const jobText = allowedText.toLowerCase().replace(/licen[cs]e/g, "licen")
+    if (jobText && !dbWords.some((w) => jobText.includes(w))) {
+      warnings.push(`dealbreaker dropped (not in JD): ${confirm}`)
+      continue
+    }
     if (wordCount(confirm) > MAX_DEALBREAKER_WORDS) {
       errors.push(`dealbreaker confirm too long: ${confirm}`)
     }
@@ -382,12 +442,18 @@ export function validateInterviewPlan(
     })
   }
 
+  if (topics.length < 2) errors.push(`only ${topics.length} usable topic(s) after validation`)
+  // Plan-level rule breaks (dealbreakers, too few topics) still fail; topic-level
+  // ones were already handled above by dropping the offending item.
+  const blocking = topics.length < 2 ? errors : errors.filter((e) => /^dealbreaker|^plan needs|usable topic/.test(e))
   return {
-    ok: errors.length === 0 && topics.length >= 2,
-    errors,
+    ok: blocking.length === 0 && topics.length >= 2,
+    errors: blocking,
+    warnings,
     plan: {
       ...plan,
       topics,
+      stretch,
       dealbreakers,
       call_shape: {
         target_seconds: TARGET_SECONDS,
@@ -649,6 +715,9 @@ export function buildTemplatePlan(
   const early = isEarlyCareer(candidate, job)
 
   const firstSkill = mustHave[0] ? short(String(mustHave[0]), 5) : ""
+  // Domain-neutral wording. "Which shipment or client…" was spoken to HR
+  // managers and photographers on 2 Dec; "In your internship…" to a 17-year
+  // service manager. One shape works for every role and seniority.
   if (firstSkill) {
     topics.push({
       id: slug(`skill ${firstSkill}`),
@@ -657,11 +726,11 @@ export function buildTemplatePlan(
       must_have: true,
       order: topics.length + 1,
       ask: early
-        ? `Internship mein ${firstSkill} par kis task par kaam kiya?`
-        : `Kis shipment ya client par ${firstSkill} use kiya — kya kiya?`,
+        ? `${firstSkill} mein aapne kaun sa ek real task kiya hai?`
+        : `${firstSkill} ka ek recent kaam bataiye — usme aapka role kaun sa tha?`,
       ask_en: early
-        ? `In your internship, which task did you handle in ${firstSkill}?`
-        : `Which shipment or client did you use ${firstSkill} for, and what did you do?`,
+        ? `Tell me about one real task you did in ${firstSkill}.`
+        : `Tell me about one recent piece of work in ${firstSkill}.`,
       digs: [
         {
           key: "instance",
@@ -686,15 +755,15 @@ export function buildTemplatePlan(
   // Employee management is merged into the same topic because 3 topics cannot
   // cover five competencies, and "team size + one real case" is the one that
   // separates a manager from a coordinator.
-  if (isManagerRole(job)) {
+  if (isManagerRole(job) && !early) {
     topics.push({
       id: "team_and_employee_management",
       label: "Team & employee management",
       source: "jd_must_have",
       must_have: true,
       order: topics.length + 1,
-      ask: "Aapke under kitne log the — ek mushkil case bataiye?",
-      ask_en: "How many people reported to you, and what was one difficult case?",
+      ask: "Pichle role mein aapki team mein kitne log the?",
+      ask_en: "How big was the team you managed in your last role?",
       digs: [
         {
           key: "scale",
@@ -703,8 +772,13 @@ export function buildTemplatePlan(
         },
         {
           key: "employee_issue",
-          prompt: "Ek performance issue ka real example?",
-          prompt_en: "Give me one real performance issue you handled?",
+          prompt: "Team mein ek mushkil case ka real example bataiye?",
+          prompt_en: "Tell me about one difficult case with a team member.",
+        },
+        {
+          key: "result",
+          prompt: "Us case ka result kya raha?",
+          prompt_en: "What was the result of that case?",
         },
       ],
       strong: "Names team size and roles, one employee case they owned",
@@ -754,7 +828,7 @@ export function buildTemplatePlan(
       order: topics.length + 1,
       ask: "Pichle role mein ek din ka real example bataiye?",
       ask_en: "Walk me through one real day in your last role?",
-      digs: COMMON_DIGS.slice(0, 2),
+      digs: COMMON_DIGS.slice(0, 3),
       strong: "Walks through a real day, in order, with names or numbers",
       weak: "Generic description, no sequence, no example",
       resume_hook: null,
@@ -771,7 +845,7 @@ export function buildTemplatePlan(
       order: topics.length + 1,
       ask: `Pichle role mein ${second} ka ek real example?`,
       ask_en: `In your last role, what is one real example of ${second}?`,
-      digs: COMMON_DIGS.slice(0, 2),
+      digs: COMMON_DIGS.slice(0, 3),
       strong: "A concrete instance with numbers or a system name",
       weak: "No example, only a claim",
       resume_hook: null,
@@ -789,7 +863,7 @@ export function buildTemplatePlan(
       order: 1,
       ask: "Pichle role mein aapka main kaam kya tha — ek example?",
       ask_en: "In your last role, what was your main work, with one example?",
-      digs: COMMON_DIGS.slice(0, 2),
+      digs: COMMON_DIGS.slice(0, 3),
       strong: "Describes a real day and their own decisions",
       weak: "Only a designation, no work described",
       resume_hook: null,
@@ -850,6 +924,15 @@ export function buildTemplatePlan(
     if_no_experience_en: "If that is not accurate, which real task did you do?",
   })
 
+  // Three follow-ups per topic, so a thin answer can be probed long enough to
+  // reach the 4.5-minute floor.
+  for (const t of topics) {
+    for (const f of COMMON_DIGS) {
+      if (t.digs.length >= MAX_DIGS_PER_TOPIC) break
+      if (!t.digs.some((d) => d.key === f.key)) t.digs.push(f)
+    }
+  }
+
   const license = String(job.license_type || "").trim()
   const dealbreakers: InterviewPlanDealbreaker[] = license
     ? [
@@ -864,11 +947,32 @@ export function buildTemplatePlan(
       ]
     : []
 
+  const stretch: InterviewPlanTopic = {
+    id: "stretch_hardest_problem",
+    label: "Stretch: hardest real problem",
+    source: "jd_must_have",
+    must_have: false,
+    order: 4,
+    ask: "Pichle role mein sabse mushkil problem kaun si thi jo aapne khud solve ki?",
+    ask_en: "What was the hardest problem you solved yourself in your last role?",
+    digs: [
+      { key: "situation", prompt: "Us waqt exactly kya ho raha tha?", prompt_en: "What exactly was happening at that time?" },
+      { key: "ownership", prompt: "Usme aapka apna decision kaun sa tha?", prompt_en: "What was your own decision in it?" },
+      { key: "result", prompt: "Uska result numbers mein kitna raha?", prompt_en: "What was the result, in numbers?" },
+    ],
+    strong: "A real problem, their own decision, a measurable result",
+    weak: "Generic challenge, no decision of their own, no result",
+    resume_hook: null,
+    if_no_experience: DEFAULT_BRIDGE,
+    if_no_experience_en: DEFAULT_BRIDGE_EN,
+  }
+
   return {
     version: PLAN_VERSION,
     job_id: String(job.id || ""),
     generated_at: new Date().toISOString(),
     language: "bilingual",
+    stretch,
     prompt_version: PLAN_PROMPT_VERSION,
     model: MODEL,
     source: "template",
@@ -932,7 +1036,7 @@ export function buildPlanFromQuestions(
     order: i + 1,
     ask,
     ask_en: ask,
-    digs: COMMON_DIGS.slice(0, 2),
+    digs: COMMON_DIGS.slice(0, 3),
     strong: "Gives a concrete example with a number, a system, and their own action",
     weak: "Only theory, says the team did it, cannot give one example",
     resume_hook: null,
@@ -1048,6 +1152,7 @@ Return ONLY a JSON object, no markdown, matching exactly this shape:
       "ask_en": "the same question in natural English",
       "digs": [
         {"key":"scale","prompt":"Hinglish dig","prompt_en":"English dig"},
+        {"key":"ownership","prompt":"Hinglish dig","prompt_en":"English dig"},
         {"key":"result","prompt":"Hinglish dig","prompt_en":"English dig"}
       ],
       "strong": "what a strong answer contains",
@@ -1057,8 +1162,9 @@ Return ONLY a JSON object, no markdown, matching exactly this shape:
       "if_no_experience_en": "English bridge when they have not done it"
     }
   ],
+  "stretch": { same shape as a topic: one harder, deeper topic for a strong candidate },
   "dealbreakers": [
-    {"id":"hmv_licence","label":"HMV licence","type":"confirm","confirm":"Aapke paas HMV licence hai na?","if_missing":"close_politely","mandatory":true}
+    {"id":"<only if the JD states it>","label":"<requirement from the JD>","type":"confirm","confirm":"<yes/no confirm>","if_missing":"close_politely","mandatory":true}
   ]
 }
 
@@ -1077,7 +1183,7 @@ HARD RULES — a plan that breaks any of these is rejected and regenerated:
   and must test DIFFERENT skills — never two questions about the same thing.
 - ${topic3Rule}
 - ${earlyRule}
-- EVERY ask must name ONE real thing the candidate can point to: a shipment, client,
+- EVERY topic "ask" must name ONE real thing the candidate can point to: a shipment, client,
   order, task, ticket, project, or a specific past instance. Use "kis", "kaun sa",
   "kitna", "ek baar", "pichle", "example". A topic with no instance anchor is rejected.
 - NEVER ask a process question. No "kaise", no "how did you", no "step-by-step",
@@ -1092,8 +1198,9 @@ HARD RULES — a plan that breaks any of these is rejected and regenerated:
   Hinglish equivalent used only after the candidate switches. They are the SAME
   question — the agent asks one, never both. "ask" is Hinglish in Latin script;
   "ask_en" is natural English, never a transliteration. Both must ask the same thing.
-- At most 2 digs per topic (3 x 2 digs + 3 asks = 9 spoken questions, ~5 minutes).
-  Each dig is 12 words or fewer, asks for ONE thing (instance, volume, own role,
+- Exactly 3 digs per topic (3 asks + 9 digs = up to 12 spoken questions, about
+  5 minutes). Digs follow the candidate's answer, so they may refer back to it
+  ("that shipment", "us case"). Each dig is 14 words or fewer, asks for ONE thing (instance, volume, own role,
   result), and is spoken on its own turn. Every dig needs both "prompt" and
   "prompt_en". No dig may start with "Kya" or use "kaise"/"how did you".
 - "if_no_experience" and "if_no_experience_en" are 12 words or fewer, and ask about
@@ -1107,7 +1214,10 @@ HARD RULES — a plan that breaks any of these is rejected and regenerated:
   personality. They are never spoken aloud.
 - Dealbreakers are confirm-only, yes/no, 12 words or fewer, no "why". Only include
   one if the JD states a hard requirement (licence, certification). If none, return [].
-- Order easy to hard: warm-up first, resume-verification last.`
+- Order easy to hard: warm-up first, resume-verification last.
+- "stretch" is a 4th topic used ONLY if the candidate is strong, to go deeper:
+  the hardest real situation this role faces (from the JD), or a good-to-have
+  skill. Same rules as a topic, 3 digs. Never a hypothetical "what would you do".`
 }
 
 function normalizePlan(
@@ -1168,6 +1278,27 @@ function normalizePlan(
       max_digs_per_topic: MAX_DIGS_PER_TOPIC,
     },
     topics: topics.slice(0, 3),
+    stretch: raw?.stretch && typeof raw.stretch === "object"
+      ? {
+          id: String(raw.stretch.id || "stretch"),
+          label: String(raw.stretch.label || "Stretch"),
+          source: "jd_must_have" as const,
+          must_have: false,
+          order: 4,
+          ask: String(raw.stretch.ask || "").trim(),
+          ask_en: raw.stretch.ask_en ? String(raw.stretch.ask_en).trim() : undefined,
+          digs: (Array.isArray(raw.stretch.digs) ? raw.stretch.digs : []).map((d: any, j: number) => ({
+            key: String(d?.key || `dig_${j + 1}`),
+            prompt: String(d?.prompt || "").trim(),
+            prompt_en: d?.prompt_en ? String(d.prompt_en).trim() : undefined,
+          })),
+          strong: String(raw.stretch.strong || "").trim(),
+          weak: String(raw.stretch.weak || "").trim(),
+          resume_hook: null,
+          if_no_experience: raw.stretch.if_no_experience ? String(raw.stretch.if_no_experience).trim() : undefined,
+          if_no_experience_en: raw.stretch.if_no_experience_en ? String(raw.stretch.if_no_experience_en).trim() : undefined,
+        }
+      : null,
     dealbreakers: dealbreakers.slice(0, 3),
   }
 }
@@ -1348,7 +1479,7 @@ export function renderInterviewPlan(plan: InterviewPlan): string {
       // Numbered, one per line. Joined with "·" they read as one long turn
       // ("Total kitne vendors… aur iska financial impact…") and the agent spoke
       // both at once. The dig is a turn boundary, not a list to read out.
-      lines.push("Dig if thin — ask ONE per turn, never two together:")
+      lines.push("Follow-ups — ONE per turn, at least two, shaped by their answer:")
       t.digs.slice(0, maxDigs).forEach((d, i) => {
         lines.push(
           d.prompt_en
@@ -1369,6 +1500,17 @@ export function renderInterviewPlan(plan: InterviewPlan): string {
     lines.push("")
   })
 
+  const st = plan.stretch
+  if (st?.ask_en) {
+    lines.push("STRETCH TOPIC — ONLY for a strong candidate (see ADAPT in your instructions). Never for an average or weak one.")
+    lines.push(`Ask (English): ${st.ask_en}`)
+    lines.push(`Ask (Hinglish): ${st.ask}`)
+    st.digs.slice(0, maxDigs).forEach((d, i) => {
+      lines.push(d.prompt_en ? `  ${i + 1}) EN: ${d.prompt_en} | HI: ${d.prompt}` : `  ${i + 1}) ${d.prompt}`)
+    })
+    lines.push("")
+  }
+
   if (plan.dealbreakers?.length) {
     lines.push("BEFORE CLOSING — confirm only, do not interview on these")
     for (const d of plan.dealbreakers) {
@@ -1385,9 +1527,9 @@ export function renderInterviewPlan(plan: InterviewPlan): string {
   lines.push("- One topic at a time, in this order. Easy first, hardest last.")
   lines.push("- Use the English wording while the candidate is speaking English; use the Hinglish wording only after they switch. Never translate word-for-word — say the same question naturally.")
   lines.push("- Ask each topic ONCE, in whichever language the candidate is currently using. Never ask the English wording and then the Hinglish wording, and never repeat or reword a question they have already answered.")
-  lines.push(`- Ask the topic question once. Dig up to ${maxDigs} times, only when the answer is thin.`)
+  lines.push(`- Ask the topic question once, then at least 2 follow-ups (up to ${maxDigs}). Build each follow-up from what they just said — their client, number or task — using the listed digs as the kind of question to ask, not as fixed words.`)
   lines.push("- One question per turn. Never join two digs with \"aur\" and never ask the next one while the candidate is still answering.")
-  lines.push("- If the answer is already strong, move to the next topic. Do not pad.")
+  lines.push("- A strong answer still gets a second follow-up that goes one level deeper (a number, their own decision, the result). Never ask about something they have just told you.")
   lines.push("- If they have not done the work, use the \"If they have not done it\" line and stay on the topic. Do not jump to the next topic.")
   lines.push("- Never read this plan out loud. It is your notes, not your script.")
 
@@ -1419,5 +1561,14 @@ export function toBolnaUserData(payload: Record<string, unknown> | null | undefi
   if (!payload || typeof payload !== "object") return {}
   const rest = { ...(payload as Record<string, unknown>) }
   delete rest._interview_plan
+  // Every call passes through here. Older payloads have no first name, and the
+  // greeting came out as "Hi , this is…" on 2 Dec. Derive it, or greet neutrally.
+  const first = String(rest.candidate_first_name || "").trim()
+  if (!first) {
+    const fromFull = String(rest.candidate_name || "").trim().split(/\s+/)[0] || ""
+    rest.candidate_first_name = fromFull
+      ? fromFull.charAt(0).toUpperCase() + fromFull.slice(1).toLowerCase()
+      : "there"
+  }
   return rest
 }

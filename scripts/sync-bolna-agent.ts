@@ -51,20 +51,28 @@ async function main() {
   const liveBlob = JSON.stringify(live)
 
   const checks: [string, boolean, string][] = [
-    ["simple prompt (under 5k chars)", livePrompt.length < 5000, `${livePrompt.length} chars`],
-    ["English-first language rule", livePrompt.includes("Start in English"), "prompt"],
-    ["consent words are not language signals", livePrompt.includes("are not language signals"), "prompt"],
-    ["closing gate", livePrompt.includes("Say the closing only after"), "prompt"],
-    ["no-repeat rule", livePrompt.includes("Never ask the same thing twice"), "prompt"],
+    ["prompt under 8k chars", livePrompt.length < 8000, `${livePrompt.length} chars`],
+    ["never ask language preference", livePrompt.includes("Never ask which language they prefer"), "prompt"],
+    ["closing gate (9 questions)", livePrompt.includes("at least 9 questions"), "prompt"],
+    ["adaptive tracks", livePrompt.includes("ADAPT") && livePrompt.includes("STRETCH TOPIC"), "prompt"],
+    ["English default, one switch", livePrompt.includes("English by default, one switch at most"), "prompt"],
+    ["early-exit closing", livePrompt.includes("Thank you for walking me through your work"), "prompt"],
+    ["Sarvam transcriber", process.env.BOLNA_TRANSCRIBER === "deepgram" || transcriber.provider === "sarvam", `provider=${transcriber.provider}`],
+    ["warm-up question", livePrompt.includes("what does a normal day look like"), "prompt"],
+    ["unfinished-answer rule", livePrompt.includes("If the answer sounds unfinished"), "prompt"],
+    ["strict hangup rule", String(taskConfig.call_cancellation_prompt || "").includes("Ending without first saying a closing line is never allowed"), "call_cancellation_prompt"],
+    ["voicemail detection on", taskConfig.voicemail === true, "voicemail"],
+    ["backchanneling off (no interruptions)", taskConfig.backchanneling !== true, "backchanneling"],
+    ["no-repeat rule", livePrompt.includes("Never ask something they already answered"), "prompt"],
     ["no-experience bridge", livePrompt.includes("If they have not done it"), "prompt"],
     ["Bolna language switcher disabled", !tools.multilingual_config?.enabled, "multilingual_config"],
     ["no blank handoff line", !liveBlob.includes("Let me connect you with"), "live agent"],
     ["no platform goodbye", taskConfig.call_hangup_message == null, "call_hangup_message"],
     ["no calling-hour guardrails", liveConfig?.calling_guardrails == null, "calling_guardrails"],
-    ["6-minute cap", Number(taskConfig.call_terminate) === 360, `call_terminate=${taskConfig.call_terminate}`],
+    ["8-minute cap", Number(taskConfig.call_terminate) === 480, `call_terminate=${taskConfig.call_terminate}`],
     ["air cargo keyword", String(transcriber.keywords || "").includes("air cargo"), "keywords"],
     ["AWB keyword", String(transcriber.keywords || "").includes("AWB"), "keywords"],
-    ["endpointing", Number(transcriber.endpointing) === 1100, `endpointing=${transcriber.endpointing}`],
+    ["endpointing", Number(transcriber.endpointing) === 1400, `endpointing=${transcriber.endpointing}`],
   ]
 
   let failed = false
