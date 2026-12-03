@@ -777,7 +777,15 @@ export async function handleCompletedExecution(
       classification === "voicemail"
         ? "failed"
         : "completed",
-    call_is_partial: classification === "interrupted" || classification === "incomplete" ? true : undefined,
+    // A screened call writes false explicitly: re-processing a call that was
+    // first filed as incomplete must clear the flag, or the card stays under
+    // "partial" and enrichment refuses to score it.
+    call_is_partial:
+      classification === "interrupted" || classification === "incomplete"
+        ? true
+        : classification === "screened"
+          ? false
+          : undefined,
     bolna_status: execution.status || "completed",
     call_duration_seconds: rawDuration != null && rawDuration !== '' && !Number.isNaN(Number(rawDuration)) ? Math.round(Number(rawDuration)) : null,
     // Prefer the provider's own terminal timestamp: a repaired call must not
