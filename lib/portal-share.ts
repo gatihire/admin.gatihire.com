@@ -139,3 +139,58 @@ export async function sendShareEmails(
   return out
 }
 
+
+/** "Ravi Kumar's profile was updated" — one candidate, deep-linked. */
+export function updateEmailHtml(i: { contactName: string; contactEmail: string; jobId: string; jobTitle: string; candidateName: string; shareCandidateId: string; note: string | null }) {
+  const first = (i.contactName || "").split(" ")[0] || "there"
+  const u = new URL("/login", EMPLOYER_URL)
+  u.searchParams.set("email", i.contactEmail)
+  u.searchParams.set("next", `/roles/${i.jobId}?c=${i.shareCandidateId}`)
+  return `<!doctype html><html><body style="margin:0;background:#faf7f2;padding:24px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #eee;border-radius:14px;padding:28px">
+    <div style="font-weight:800;color:#d97706;margin-bottom:18px">GatiHire</div>
+    <p style="margin:0 0 12px;color:#1c1917">Hi ${esc(first)},</p>
+    <p style="margin:0 0 16px;color:#1c1917">We've updated <b>${esc(i.candidateName)}</b>'s profile for <b>${esc(i.jobTitle)}</b>.</p>
+    ${i.note ? `<p style="margin:0 0 16px;color:#44403c">“${esc(i.note)}”</p>` : ""}
+    <a href="${esc(u.toString())}" style="display:inline-block;background:#1c1917;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">See what changed</a>
+  </div></body></html>`
+}
+
+// ── reminders ───────────────────────────────────────────────────────────────
+
+/** Days 1 and 2 by email; after that it's a Today item (call). */
+export const MAX_REMINDERS = 2
+
+/** Sunday in India is not a working day. */
+export function isWorkingDayIST(now = new Date()) {
+  const day = new Date(now.getTime() + 330 * 60_000).getUTCDay()
+  return day !== 0
+}
+
+/**
+ * Which reminder (1 or 2) is due for a role, or null.
+ * oldestPendingAt: the oldest candidate still waiting; sent: reminders so far.
+ */
+export function reminderDue(oldestPendingAt: string, sent: number, lastSentAt: string | null, now = new Date()): 1 | 2 | null {
+  if (sent >= MAX_REMINDERS) return null
+  const ageH = (now.getTime() - new Date(oldestPendingAt).getTime()) / 3_600_000
+  if (lastSentAt && (now.getTime() - new Date(lastSentAt).getTime()) / 3_600_000 < 20) return null
+  if (sent === 0 && ageH >= 24) return 1
+  if (sent === 1 && ageH >= 48) return 2
+  return null
+}
+
+export function reminderEmailHtml(i: { contactName: string; contactEmail: string; jobId: string; jobTitle: string; pending: number; nth: 1 | 2 }) {
+  const first = (i.contactName || "").split(" ")[0] || "there"
+  const link = signInLink(i.contactEmail, i.jobId)
+  const lead = i.nth === 1
+    ? `<b>${i.pending}</b> candidate${i.pending === 1 ? " is" : "s are"} waiting for your review for <b>${esc(i.jobTitle)}</b>.`
+    : `A gentle nudge: <b>${i.pending}</b> candidate${i.pending === 1 ? " is" : "s are"} still waiting for <b>${esc(i.jobTitle)}</b>. Good candidates often take other offers within a week.`
+  return `<!doctype html><html><body style="margin:0;background:#faf7f2;padding:24px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #eee;border-radius:14px;padding:28px">
+    <div style="font-weight:800;color:#d97706;margin-bottom:18px">GatiHire</div>
+    <p style="margin:0 0 12px;color:#1c1917">Hi ${esc(first)},</p>
+    <p style="margin:0 0 16px;color:#1c1917">${lead} Each decision takes about a minute: interview, hold, or reject with a reason.</p>
+    <a href="${esc(link)}" style="display:inline-block;background:#1c1917;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">Review candidates</a>
+  </div></body></html>`
+}

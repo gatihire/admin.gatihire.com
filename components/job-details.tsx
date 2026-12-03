@@ -152,6 +152,7 @@ export function JobDetails({ job, onBack, initialTab, initialStage, initialCallS
   }, [job.id])
   const [uploadOpen, setUploadOpen] = useState(false)
   const [clientDecisions, setClientDecisions] = useState<Record<string, string | null>>({})
+  const [clientShares, setClientShares] = useState<Record<string, any>>({})
   // When each candidate entered their current stage — so the board can say
   // "3 days in Shortlist" instead of "3 days since they applied".
   const [stageEnteredAt, setStageEnteredAt] = useState<Record<string, string>>({})
@@ -210,6 +211,7 @@ export function JobDetails({ job, onBack, initialTab, initialStage, initialCallS
         setParticipants(data.participants || {})
         setFitScores(data.fitScores || {})
         setClientDecisions(data.clientDecisions || {})
+        setClientShares(data.clientShares || {})
         setStageEnteredAt(data.stageEnteredAt || {})
         const missing = data.missingFitCount || 0
         setMissingFitCount(missing)
@@ -298,6 +300,7 @@ export function JobDetails({ job, onBack, initialTab, initialStage, initialCallS
             activeStage={candidateStage}
             activeCallSubFilter={candidateSubFilter}
             clientDecisions={clientDecisions}
+            clientShares={clientShares}
             participants={participants}
             fitScores={fitScores}
             missingFitCount={missingFitCount}

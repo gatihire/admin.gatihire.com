@@ -85,3 +85,26 @@ export async function alreadyShared(jobId: string, candidateIds: string[]) {
   for (const [k, v] of out) if (v.status === "withdrawn") out.delete(k)
   return out
 }
+
+/** A share row, only if it belongs to this job. */
+export async function shareRowForJob(jobId: string, shareCandidateId: string) {
+  const { data } = await supabaseAdmin
+    .from("shortlist_share_candidates")
+    .select("id, share_id, application_id, candidate_id, name, current_role, current_company, status, hr_note, shortlist_shares!inner(id, job_id, client_id)")
+    .eq("id", shareCandidateId)
+    .eq("shortlist_shares.job_id", jobId)
+    .maybeSingle()
+  if (!data) return null
+  const share: any = Array.isArray((data as any).shortlist_shares) ? (data as any).shortlist_shares[0] : (data as any).shortlist_shares
+  return { row: data as any, clientId: String(share.client_id || ""), shareId: String(share.id) }
+}
+
+export async function portalContacts(clientId: string) {
+  const { data } = await supabaseAdmin
+    .from("client_contacts")
+    .select("id, name, email")
+    .eq("client_id", clientId)
+    .eq("portal_access", true)
+    .is("revoked_at", null)
+  return (data || []) as Array<{ id: string; name: string; email: string }>
+}

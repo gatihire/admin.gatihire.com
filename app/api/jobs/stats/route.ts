@@ -96,6 +96,7 @@ export async function GET(request: NextRequest) {
   // and the whole point of which is that the AI takes it from there.
   const replyCounts: Record<string, number> = {}
   const shortlistCounts: Record<string, number> = {}
+  const notSharedCounts: Record<string, number> = {}
   const clientDecisions: Record<string, DecisionCounts> = {}
   const screeningStats: Record<string, ScreeningCounts> = {}
   const interviewStats: Record<string, InterviewCounts> = {}
@@ -106,6 +107,7 @@ export async function GET(request: NextRequest) {
     reviewCounts[id] = 0
     replyCounts[id] = 0
     shortlistCounts[id] = 0
+    notSharedCounts[id] = 0
     clientDecisions[id] = { approved: 0, rejected: 0, pending: 0 }
     screeningStats[id] = emptyScreening()
     interviewStats[id] = emptyInterview()
@@ -161,15 +163,18 @@ export async function GET(request: NextRequest) {
     if (s?.id && s?.job_id) shareToJob.set(String(s.id), String(s.job_id))
   }
   const shareIds = [...shareToJob.keys()]
+  const sharedWithClient = new Set<string>()
   if (shareIds.length > 0) {
     const { data: scRows, error: scErr } = await supabaseAdmin
       .from("shortlist_share_candidates")
-      .select("share_id, status")
+      .select("share_id, candidate_id, status")
       .in("share_id", shareIds)
     if (!scErr && Array.isArray(scRows)) {
       scRows.forEach((row: any) => {
         const jobId = shareToJob.get(String(row?.share_id || ""))
         if (!jobId || !(jobId in clientDecisions)) return
+        if (row?.status === "withdrawn") return
+        sharedWithClient.add(`${jobId}:${row.candidate_id}`)
         const target = clientDecisions[jobId]
         if (isClientApproved(row?.status)) target.approved++
         else if (row?.status === "rejected") target.rejected++
@@ -177,6 +182,12 @@ export async function GET(request: NextRequest) {
       })
     }
   }
+
+  // Shortlisted but never shared (or pulled back): HR still has to send them.
+  ;(appsRes.data || []).forEach((row: any) => {
+    const jobId = String(row?.job_id || "")
+    if (row?.status === "shortlist" && jobId in notSharedCounts && !sharedWithClient.has(`${jobId}:${row.candidate_id}`)) notSharedCounts[jobId]++
+  })
 
   // Interview stats per job
   const roundToJob = new Map<string, string>()
@@ -209,6 +220,7 @@ export async function GET(request: NextRequest) {
     reviewCounts,
     replyCounts,
     shortlistCounts,
+    notSharedCounts,
     clientDecisions,
     screeningStats,
     interviewStats,

@@ -1,4 +1,4 @@
-import { legacyClientDecision } from "@/lib/client-share-status"
+import { type ClientShareInfo, legacyClientDecision } from "@/lib/client-share-status"
 import { NextRequest, NextResponse } from "next/server"
 export const runtime = "nodejs"
 import { supabaseAdmin } from "@/lib/supabase"
@@ -94,7 +94,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       // empty. Newest row per application wins below.
       supabaseAdmin
         .from("shortlist_share_candidates")
-        .select("application_id, status, created_at, viewed_at, decided_at, decided_by, decision_note, pass_reason_code, card_built_at, withdrawn_at, shortlist_shares!inner(job_id)")
+        .select("id, share_id, application_id, status, created_at, viewed_at, decided_at, decided_by, decision_note, pass_reason_code, client_updated_at, withdrawn_at, shortlist_shares!inner(job_id, email_status)")
         .eq("shortlist_shares.job_id", jobId)
         .order("created_at", { ascending: false }),
 
@@ -145,22 +145,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const clientDecisions: Record<string, string | null> = {}
     // Detail for the Shortlist labels: Not shared / Shared · waiting / Viewed /
     // decided / Updated since shared / Withdrawn.
-    const clientShares: Record<string, {
-      status: string
-      sharedAt: string
-      viewedAt: string | null
-      decidedAt: string | null
-      decidedBy: string | null
-      note: string | null
-      reason: string | null
-      updatedAt: string | null
-      withdrawnAt: string | null
-    }> = {}
+    const clientShares: Record<string, ClientShareInfo> = {}
     for (const c of (sharesRes.data || []) as any[]) {
       const appId = c?.application_id
       if (!appId || clientShares[appId]) continue
       clientDecisions[appId] = legacyClientDecision(c.status)
+      const share = Array.isArray(c.shortlist_shares) ? c.shortlist_shares[0] : c.shortlist_shares
       clientShares[appId] = {
+        shareCandidateId: c.id,
+        shareId: c.share_id,
+        emailStatus: share?.email_status ?? null,
         status: c.status || "pending",
         sharedAt: c.created_at,
         viewedAt: c.viewed_at,
@@ -168,8 +162,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         decidedBy: c.decided_by,
         note: c.decision_note,
         reason: c.pass_reason_code,
-        // A card rebuilt after the share (Notify client of update).
-        updatedAt: c.card_built_at && c.card_built_at > c.created_at ? c.card_built_at : null,
+        // Set by "Notify client of update".
+        updatedAt: c.client_updated_at ?? null,
         withdrawnAt: c.withdrawn_at,
       }
     }

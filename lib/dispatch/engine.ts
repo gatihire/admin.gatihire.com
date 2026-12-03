@@ -427,7 +427,7 @@ const KIND_CONFIG: Record<WorkItemKind, KindConfig> = {
     ],
   },
   client: {
-    label: "Client approved",
+    label: "Client wants interview",
     slaHours: 48,
     basePriority: 54,
     cta: "Schedule interview",
@@ -485,7 +485,8 @@ const HUMAN_WANTS_CALL: KindConfig = {
   ],
 }
 
-const OVERDUE_AFTER_HOURS = 48
+/** Clients get reminder emails on days 1 and 2; after 4 days a person calls. Keep in step with today_work_item_kind(). */
+const OVERDUE_AFTER_HOURS = 96
 const OFFER_CONFIRM_AFTER_HOURS = 48
 /**
  * Participant statuses meaning "we reached out into the void". `whatsapp_sent`
@@ -740,16 +741,17 @@ function deriveKind(input: WorkItemInput, now: Date): { kind: WorkItemKind; trut
   }
 
   if (status === "shortlist") {
-    // Not yet shared with the client — the recruiter is holding the ball.
-    if (!input.shortlist) return { kind: "shortlist", truth: null }
+    // Not yet shared (or pulled back) — the recruiter is holding the ball.
+    if (!input.shortlist || input.shortlist.status === "withdrawn") return { kind: "shortlist", truth: null }
     return null
   }
 
   if (status === "client_review") {
-    if (!input.shortlist || input.shortlist.status === "pending") {
-      const since = firstIso([input.shortlist?.created_at, app.updated_at, app.applied_at])
-      const age = hoursBetween(since, now)
-      return { kind: age >= OVERDUE_AFTER_HOURS ? "overdue" : "client", truth: null }
+    if (!input.shortlist) return { kind: "shortlist", truth: null }
+    // Waiting on the client is not HR work until reminders have run out.
+    if (input.shortlist.status === "pending") {
+      const age = hoursBetween(firstIso([input.shortlist.created_at, app.updated_at, app.applied_at]), now)
+      return age >= OVERDUE_AFTER_HOURS ? { kind: "overdue", truth: null } : null
     }
     return null
   }
@@ -875,9 +877,9 @@ function titlesFor(
     case "shortlist":
       return { title: `Ready to send · ${jobTitle}`, detail: "This candidate is ready to go to the client." }
     case "client":
-      return { title: `Client approved · ${jobTitle}`, detail: "The client approved — set up the interview." }
+      return { title: `Client wants to interview · ${jobTitle}`, detail: "The client moved this candidate to interview in the portal — set up the time." }
     case "overdue":
-      return { title: `Client has gone quiet · ${jobTitle}`, detail: "The shortlist has been with the client for a while with no decision." }
+      return { title: `Client hasn't decided in 4+ days · ${jobTitle}`, detail: "Two reminder emails went out with no decision. Call the client." }
     case "offer":
       return { title: `Offer open · ${jobTitle}`, detail: "The offer is out — confirm whether the candidate is joining." }
     default:

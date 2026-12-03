@@ -1,5 +1,6 @@
 "use client"
 
+import { isNotYetShared } from "@/lib/client-share-status"
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   DndContext,
@@ -206,6 +207,17 @@ function Column({
         >
           {total}
         </span>
+        {stage.id === "shortlist" && (() => {
+          const n = cards.filter((c) => isNotYetShared("shortlist", c.clientShare)).length
+          return n > 0 ? (
+            <span
+              className="rounded bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+              title="Shortlisted but not sent to the client yet. Select them and use Share with client."
+            >
+              {n} not yet shared
+            </span>
+          ) : null
+        })()}
         {focused && (
           <span className="rounded bg-blue-100 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-blue-700 dark:bg-blue-950 dark:text-blue-300">
             focused

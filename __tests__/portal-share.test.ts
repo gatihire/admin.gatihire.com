@@ -38,3 +38,30 @@ test("contact numbers and emails are normalised", async () => {
   assert.equal(normaliseEmail(" Sunil@Acme.COM "), "sunil@acme.com")
   assert.equal(normaliseEmail("nope"), null)
 })
+
+test("reminders: day 1, day 2, then stop; never twice within 20 h", async () => {
+  const { reminderDue, isWorkingDayIST } = await import("../lib/portal-share")
+  const now = new Date("2026-12-08T04:30:00Z")
+  const h = (n: number) => new Date(now.getTime() - n * 3_600_000).toISOString()
+  assert.equal(reminderDue(h(10), 0, null, now), null)
+  assert.equal(reminderDue(h(25), 0, null, now), 1)
+  assert.equal(reminderDue(h(40), 1, h(15), now), null)
+  assert.equal(reminderDue(h(49), 1, h(24), now), 2)
+  assert.equal(reminderDue(h(200), 2, h(24), now), null)
+  assert.equal(isWorkingDayIST(new Date("2026-12-06T04:30:00Z")), false) // Sunday
+  assert.equal(isWorkingDayIST(new Date("2026-12-07T04:30:00Z")), true)
+})
+
+test("share labels: pending is never 'approved'; failed email is loud", async () => {
+  const { clientShareLabel, isNotYetShared } = await import("../lib/client-share-status")
+  const base: any = { shareCandidateId: "x", shareId: "s", status: "pending", sharedAt: "2026-12-01T00:00:00Z", viewedAt: null, decidedAt: null, decidedBy: null, note: null, reason: null, updatedAt: null, withdrawnAt: null, emailStatus: "sent" }
+  assert.equal(clientShareLabel(null).label, "Not shared")
+  assert.equal(clientShareLabel(base).label, "Shared · waiting")
+  assert.equal(clientShareLabel({ ...base, viewedAt: "2026-12-02T00:00:00Z" }).label, "Viewed by client")
+  assert.equal(clientShareLabel({ ...base, emailStatus: "failed" }).id, "email_failed")
+  assert.equal(clientShareLabel({ ...base, status: "rejected", reason: "salary_expectation" }).label, "Client rejected · salary")
+  assert.equal(clientShareLabel({ ...base, status: "interview_r1" }).tone, "good")
+  assert.ok(isNotYetShared("shortlist", null))
+  assert.ok(isNotYetShared("shortlist", { ...base, status: "withdrawn" }))
+  assert.ok(!isNotYetShared("shortlist", base))
+})

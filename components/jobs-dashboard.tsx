@@ -101,6 +101,7 @@ export function JobsDashboard() {
   const [reviewCounts, setReviewCounts] = useState<Record<string, number>>({})
   const [replyCounts, setReplyCounts] = useState<Record<string, number>>({})
   const [shortlistCounts, setShortlistCounts] = useState<Record<string, number>>({})
+  const [notSharedCounts, setNotSharedCounts] = useState<Record<string, number>>({})
   const [clientDecisions, setClientDecisions] = useState<Record<string, { approved: number; rejected: number; pending: number }>>({})
   const [screeningStats, setScreeningStats] = useState<Record<string, ScreeningCounts>>({})
   const [interviewStats, setInterviewStats] = useState<Record<string, InterviewCounts>>({})
@@ -113,7 +114,7 @@ export function JobsDashboard() {
   const jobsCacheKey = "internal:jobs:/api/jobs"
   const jobCountsCacheKey = "internal:jobs:counts"
 
-  const EMPTY_STATS: JobStatsPayload = { appCounts: {}, pendingCounts: {}, reviewCounts: {}, replyCounts: {}, shortlistCounts: {}, clientDecisions: {}, screeningStats: {}, interviewStats: {} }
+  const EMPTY_STATS: JobStatsPayload = { appCounts: {}, pendingCounts: {}, reviewCounts: {}, replyCounts: {}, shortlistCounts: {}, notSharedCounts: {}, clientDecisions: {}, screeningStats: {}, interviewStats: {} }
 
   const applyCounts = (payload: JobStatsPayload) => {
     const p = payload || EMPTY_STATS
@@ -122,6 +123,7 @@ export function JobsDashboard() {
     setReviewCounts(p.reviewCounts || {})
     setReplyCounts(p.replyCounts || {})
     setShortlistCounts(p.shortlistCounts || {})
+    setNotSharedCounts(p.notSharedCounts || {})
     setClientDecisions(p.clientDecisions || {})
     setScreeningStats(p.screeningStats || {})
     setInterviewStats(p.interviewStats || {})
@@ -156,6 +158,7 @@ export function JobsDashboard() {
     reviewCounts: Record<string, number>
     replyCounts: Record<string, number>
     shortlistCounts: Record<string, number>
+    notSharedCounts?: Record<string, number>
     clientDecisions: Record<string, { approved: number; rejected: number; pending: number }>
     screeningStats: Record<string, ScreeningCounts>
     interviewStats: Record<string, InterviewCounts>
@@ -444,6 +447,7 @@ export function JobsDashboard() {
                   aiReview: reviewCounts[job.id] || 0,
                   awaitingReply: replyCounts[job.id] || 0,
                   shortlist: shortlistCounts[job.id] || 0,
+                  notShared: notSharedCounts[job.id] || 0,
                   client: clientDecisions[job.id] || { approved: 0, rejected: 0, pending: 0 },
                   screening,
                   interview: interviewStats[job.id] || { pending: 0, invite_sent: 0, confirmed: 0, rescheduled: 0, cancelled: 0 },
@@ -500,6 +504,7 @@ interface JobRowStats {
   aiReview: number
   awaitingReply: number
   shortlist: number
+  notShared: number
   client: { approved: number; rejected: number; pending: number }
   screening: ScreeningCounts
   interview: InterviewCounts
@@ -737,9 +742,19 @@ function JobCard({
           label="Shortlist"
           color="bg-purple-50 text-purple-700 ring-purple-200"
           emptyColor="bg-zinc-50 text-zinc-400 ring-zinc-200"
-          tooltip="Candidates you've shortlisted and shared with the client for a decision"
+          tooltip="Candidates in the Shortlist stage. Once shared they move to Client review."
           onClick={() => onOpenStage("shortlist")}
         />
+        {stats.notShared > 0 ? (
+          <button
+            type="button"
+            onClick={() => onOpenStage("shortlist")}
+            className="inline-flex items-center rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200 hover:opacity-80"
+            title="Shortlisted but not sent to the client yet. Open Shortlist, select them, and use Share with client."
+          >
+            {stats.notShared} not shared
+          </button>
+        ) : null}
         {(client.approved > 0 || client.pending > 0 || client.rejected > 0) ? (
           <button type="button" onClick={() => onOpenStage("shortlist")} className="inline-flex items-center gap-1 hover:opacity-80 transition-opacity" title="Client decisions on your shared shortlist">
             {client.approved > 0 && (

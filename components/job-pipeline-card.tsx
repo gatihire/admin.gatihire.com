@@ -66,6 +66,8 @@ import { MessageCircle, Phone, Send, CalendarClock, BarChart3 } from "lucide-rea
 import { HrExactScheduleControl } from "@/components/hr-exact-schedule-control"
 import { STAGE_SELECT_OPTIONS, type StageSelection } from "./job-pipeline-stages"
 import { getCallTruth, hasViewableCallResult, type CallTruth } from "@/lib/call-truth"
+import type { ClientShareInfo } from "@/lib/client-share-status"
+import { ClientShareRow } from "./client-share-row"
 
 /**
  * The compact pipeline card.
@@ -105,6 +107,9 @@ export interface PipelineCardData {
   isNew: boolean
   /** Client's verdict on a shared shortlist. */
   clientDecision: string | null
+  /** Latest share to the employer portal (null = never shared). */
+  clientShare?: ClientShareInfo | null
+  jobId?: string
   /** Which pipeline column this card belongs in. */
   stage: string
   /** Contact phone for one-tap WhatsApp / calls. */
@@ -217,6 +222,7 @@ function cardPropsEqual(
     a.selected === b.selected &&
     a.isNew === b.isNew &&
     a.clientDecision === b.clientDecision &&
+    a.clientShare === b.clientShare &&
     a.stage === b.stage &&
     a.status.id === b.status.id &&
     a.status.label === b.status.label &&
@@ -525,6 +531,11 @@ export const PipelineCard = memo(function PipelineCard({
           {data.ageLabel}
         </span>
       </div>
+
+      {/* SECTION 3b — CLIENT SHARE: Shortlist / Client review only. */}
+      {data.jobId && (data.stage === "shortlist" || data.stage === "client_review" || (data.clientShare && data.clientShare.status !== "withdrawn")) ? (
+        <ClientShareRow jobId={data.jobId} name={data.name} share={data.clientShare ?? null} />
+      ) : null}
 
       {/* SECTION 4 — CALL RESULTS: visible on the card face whenever a
           screening row exists, so incomplete calls (PRINCE JAISWAL etc.) get

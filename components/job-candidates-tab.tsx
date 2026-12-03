@@ -56,6 +56,7 @@ import { formatDistanceToNow } from "date-fns"
 import { invalidateSessionCache } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
 import { ShareWithClientDialog } from "@/components/share-with-client-dialog"
+import type { ClientShareInfo } from "@/lib/client-share-status"
 import {
   HrActionError,
   actionToast,
@@ -138,6 +139,8 @@ export interface CandidatesTabProps {
   activeStage: string
   activeCallSubFilter?: string
   clientDecisions?: Record<string, string | null> | null
+  /** Latest share per application (labels, Notify update, Pull back). */
+  clientShares?: Record<string, ClientShareInfo> | null
   participants?: Record<string, any> | null
   fitScores?: Record<string, number | null> | null
   missingFitCount?: number
@@ -607,7 +610,7 @@ function formatElapsedSince(pastIso: string): string {
   return days === 1 ? "yesterday" : `${days} days ago`
 }
 
-export function CandidatesTab({ jobId, applications, loading, activeStage, activeCallSubFilter, clientDecisions, participants: participantsProp, fitScores: fitScoresProp, missingFitCount = 0, backfillRunning = false, pipelinePage = 1, pipelinePerPage = 100, pipelineTotal, onPipelinePageChange, onStageSelect, onCallSubFilterChange, onStageChange, onApplicationUpdated, onViewProfile, onRefresh, stageEnteredAt, onOpenFullProfile }: CandidatesTabProps) {
+export function CandidatesTab({ jobId, applications, loading, activeStage, activeCallSubFilter, clientDecisions, clientShares, participants: participantsProp, fitScores: fitScoresProp, missingFitCount = 0, backfillRunning = false, pipelinePage = 1, pipelinePerPage = 100, pipelineTotal, onPipelinePageChange, onStageSelect, onCallSubFilterChange, onStageChange, onApplicationUpdated, onViewProfile, onRefresh, stageEnteredAt, onOpenFullProfile }: CandidatesTabProps) {
   const { toast } = useToast()
   const [pendingStageChange, setPendingStageChange] = useState<{
     applicationId: string; from: string; to: string; candidateName: string
@@ -635,6 +638,12 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
   const [interviewSubFilter, setInterviewSubFilter] = useState<string>("all")
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [shareOpen, setShareOpen] = useState(false)
+  // Card-level client actions (Notify update / Pull back) ask for a reload.
+  useEffect(() => {
+    const on = () => onRefresh?.()
+    window.addEventListener("pipeline:refresh", on)
+    return () => window.removeEventListener("pipeline:refresh", on)
+  }, [onRefresh])
   const [callNowCandidate, setCallNowCandidate] = useState<string | null>(null)
   const [nudgeBusyCandidate, setNudgeBusyCandidate] = useState<string | null>(null)
   // Last HR action per candidate. Toasts vanish; this line stays on the card
@@ -1174,6 +1183,8 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
           !participant &&
           !viewedCandidates.has(app.candidate_id),
         clientDecision: clientDecisions?.[app.id] ?? null,
+        clientShare: clientShares?.[app.id] ?? null,
+        jobId,
       } as PipelineCardData & { stage: PipelineStageId })
     }
     return { pipelineCards: out, rejectedPipelineCards: rejected }
@@ -1183,6 +1194,8 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
     aiInfoByCandidate,
     fitScores,
     clientDecisions,
+    clientShares,
+    jobId,
     stageAgeHours,
     selectedIds,
     viewedCandidates,
