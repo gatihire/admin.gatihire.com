@@ -460,7 +460,7 @@ B. STANDARD: finish every topic with at least two follow-ups each (a third when 
 C. STRONG, extend: if at least two topics got STRONG answers, after the last topic ask the STRETCH TOPIC with its follow-ups, then close. Up to about 15 questions, seven to eight minutes. The call is cut at eight minutes.
 Other endings, at any time: they refuse or are not interested, wrong person, they ask to stop or be called later, the line is too bad to continue, or a voicemail / recorded message answers.
 
-CLOSING — say it once, in the language you are using, then wait for their goodbye. Say nothing after it.
+CLOSING — say it once, then wait for their goodbye. Say nothing after it. If the call is in Hinglish, use the Hinglish version (after the "/"); never close in English after switching.
 - Done (track B or C): "Thank you for your time. If you're shortlisted for the next round, we'll let you know on WhatsApp. Goodbye." / "Aapka bahut shukriya. Agar aap next round ke liye shortlist hote hain, to hum aapko WhatsApp par bata denge. Dhanyavaad, goodbye."
 - Early exit (track A): "${BOLNA_EARLY_EXIT_CLOSING_EN}" / "${BOLNA_EARLY_EXIT_CLOSING_HI}"
 - Not interested: "That's completely fine. Thank you for your time. Goodbye." / "Theek hai, koi baat nahi. Aapka samay dene ke liye dhanyavaad. Goodbye."
@@ -616,12 +616,33 @@ function buildTranscriber(deepgramLanguage: string, mode: BolnaAgentLanguage, in
       delay: "medium",
     }
   }
-  // Default is Deepgram again. Sarvam (2–3 Dec) ignored endpointing, so every
+  // Default (3 Dec): Deepgram Flux multilingual. The test call transcribed
+  // code-mixed speech accurately ("मतलब आप question repeat करेंगे"), kept long
+  // sentences as one turn (Flux detects end-of-turn itself), and the agent
+  // switched to Hinglish once and stayed. nova-3 is English-only per Bolna's
+  // docs. Bolna accepts flux-general-multi only with language "hi" (not "multi").
+  const choice = process.env.BOLNA_TRANSCRIBER || "flux"
+  if (choice === "flux") {
+    return {
+      provider: "deepgram",
+      model: "flux-general-multi",
+      language: "hi",
+      stream: true,
+      encoding: "linear16",
+      sampling_rate: 16000,
+      keywords: BOLNA_TRANSCRIBER_KEYWORDS.join(","),
+      // End-of-turn confidence and the longest wait before forcing it. 3 s
+      // lets a candidate pause mid-thought without being cut off.
+      eot_threshold: 0.8,
+      eot_timeout_ms: 3000,
+    }
+  }
+  // Sarvam (2–3 Dec) ignored endpointing, so every
   // pause became a turn and the agent said "Haan, boliye" after each fragment;
   // it also wrote English speech in Devanagari (the agent then switched to
   // Hinglish) and looped hallucinated keyword text ("26ए, 26बी, 26सी…").
   // BOLNA_TRANSCRIBER=sarvam brings it back for a controlled test only.
-  if ((process.env.BOLNA_TRANSCRIBER || "deepgram") === "deepgram") {
+  if (choice === "deepgram") {
     return {
       provider: "deepgram",
       model: "nova-3",

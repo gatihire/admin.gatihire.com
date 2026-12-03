@@ -103,7 +103,8 @@ test("live payload: voicemail on, no platform goodbye, patient listening", () =>
   assert.equal(task.task_config.call_hangup_message, null)
   assert.equal(task.task_config.call_terminate, 480)
   assert.notEqual(task.task_config.backchanneling, true, "no agent sounds while the candidate talks")
-  assert.ok(task.tools_config.transcriber.endpointing >= 1400)
+  assert.equal(task.tools_config.transcriber.model, "flux-general-multi")
+  assert.equal(task.tools_config.transcriber.eot_timeout_ms, 3000)
   assert.ok(task.task_config.incremental_delay >= 900)
 })
 
@@ -123,7 +124,8 @@ test("language: English default, never asks, switches once", () => {
   // hallucinated keyword loops. Deepgram with endpointing is the default.
   const tr = p.agent_config.tasks[0].tools_config.transcriber
   assert.equal(tr.provider, "deepgram")
-  assert.ok(tr.endpointing >= 1400)
+  assert.equal(tr.model, "flux-general-multi")
+  assert.match(BOLNA_MASTER_PROMPT, /never close in English after switching/)
   assert.match(BOLNA_MASTER_PROMPT, /samajh gayi/)
   assert.doesNotMatch(BOLNA_MASTER_PROMPT.replace(/Never "samajh gaya"[^.]*\./, ""), /Samajh gaya\b/)
 })

@@ -65,7 +65,7 @@ async function main() {
     ["early-exit closing", livePrompt.includes("Thank you for walking me through your work"), "prompt"],
     international
       ? ["Deepgram English transcriber", transcriber.provider === "deepgram" && transcriber.language === "en", `provider=${transcriber.provider}/${transcriber.language}`]
-      : ["Deepgram transcriber (endpointing works)", process.env.BOLNA_TRANSCRIBER === "sarvam" || transcriber.provider === "deepgram", `provider=${transcriber.provider}`],
+      : ["Deepgram Flux multilingual", (process.env.BOLNA_TRANSCRIBER || "flux") !== "flux" || transcriber.model === "flux-general-multi", `model=${transcriber.model}/${transcriber.language}`],
     ["feminine Hinglish forms", international || livePrompt.includes("samajh gayi") && !livePrompt.includes("Samajh gaya. Humne"), "prompt"],
     ["voice speed 1.0", Number(tools.synthesizer?.provider_config?.speed) === 1, `speed=${tools.synthesizer?.provider_config?.speed}`],
     ["warm-up question", livePrompt.includes("what does a normal day look like"), "prompt"],
@@ -82,7 +82,9 @@ async function main() {
     ["8-minute cap", Number(taskConfig.call_terminate) === 480, `call_terminate=${taskConfig.call_terminate}`],
     ["air cargo keyword", String(transcriber.keywords || "").includes("air cargo"), "keywords"],
     ["AWB keyword", String(transcriber.keywords || "").includes("AWB"), "keywords"],
-    ["endpointing", Number(transcriber.endpointing) === 1400, `endpointing=${transcriber.endpointing}`],
+    transcriber.model === "flux-general-multi"
+      ? ["end-of-turn wait 3 s", Number(transcriber.eot_timeout_ms) === 3000, `eot_timeout_ms=${transcriber.eot_timeout_ms}`]
+      : ["endpointing", Number(transcriber.endpointing) === 1400, `endpointing=${transcriber.endpointing}`],
   ]
 
   let failed = false
