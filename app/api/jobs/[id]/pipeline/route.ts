@@ -87,12 +87,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         .select("candidate_id, fit_score, fit_json, summary")
         .eq("job_id", jobId),
 
+      // Every share of this job, newest first. This used to join a table named
+      // `share_candidates` (it is `shortlist_share_candidates`) and read only
+      // the latest share, so the board's client-decision labels were always
+      // empty. Newest row per application wins below.
       supabaseAdmin
-        .from("shortlist_shares")
-        .select("id, candidates:share_candidates(application_id, status)")
-        .eq("job_id", jobId)
-        .order("created_at", { ascending: false })
-        .limit(1),
+        .from("shortlist_share_candidates")
+        .select("application_id, status, created_at, viewed_at, decided_at, decided_by, decision_note, pass_reason_code, card_built_at, withdrawn_at, shortlist_shares!inner(job_id)")
+        .eq("shortlist_shares.job_id", jobId)
+        .order("created_at", { ascending: false }),
 
       // When did each candidate ENTER their current stage? The pipeline card
       // shows "how long has this person been sitting here", and without this
@@ -137,10 +140,36 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       fitScores[row.candidate_id] = row.fit_score ?? parsed?.fit_score ?? null
     }
 
+    if (sharesRes.error) console.error("[pipeline] client shares query failed:", sharesRes.error.message)
     const clientDecisions: Record<string, string | null> = {}
-    for (const share of sharesRes.data || []) {
-      for (const c of share.candidates || []) {
-        clientDecisions[c.application_id] = c.status || null
+    // Detail for the Shortlist labels: Not shared / Shared · waiting / Viewed /
+    // decided / Updated since shared / Withdrawn.
+    const clientShares: Record<string, {
+      status: string
+      sharedAt: string
+      viewedAt: string | null
+      decidedAt: string | null
+      decidedBy: string | null
+      note: string | null
+      reason: string | null
+      updatedAt: string | null
+      withdrawnAt: string | null
+    }> = {}
+    for (const c of (sharesRes.data || []) as any[]) {
+      const appId = c?.application_id
+      if (!appId || clientShares[appId]) continue
+      clientDecisions[appId] = c.status || null
+      clientShares[appId] = {
+        status: c.status || "pending",
+        sharedAt: c.created_at,
+        viewedAt: c.viewed_at,
+        decidedAt: c.decided_at,
+        decidedBy: c.decided_by,
+        note: c.decision_note,
+        reason: c.pass_reason_code,
+        // A card rebuilt after the share (Notify client of update).
+        updatedAt: c.card_built_at && c.card_built_at > c.created_at ? c.card_built_at : null,
+        withdrawnAt: c.withdrawn_at,
       }
     }
 
@@ -178,6 +207,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       participants,
       fitScores,
       clientDecisions,
+      clientShares,
       missingFitCount,
       stageEnteredAt,
     })
