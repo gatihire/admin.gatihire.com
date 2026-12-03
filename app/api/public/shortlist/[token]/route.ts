@@ -72,7 +72,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       const { data: cands } = await supabaseAdmin
         .from("candidates")
         .select(`
-          id, name, email, phone, current_role, current_company, location, current_city,
+          id, name, email, phone, current_role, current_company, location,
           total_experience, summary, technical_skills, soft_skills, job_titles, desired_role,
           resume_text, file_url, file_name,
           current_ctc, expected_ctc, notice_period, total_experience_years,

@@ -5,6 +5,7 @@ import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
 import { sendClientShortlistEmail } from "@/lib/mailer"
 import { logger } from "@/lib/logger"
 import { logCandidateActivity } from "@/lib/activity-logger"
+import { buildClientCardsForJob } from "@/lib/client-card-loader"
 
 export const runtime = "nodejs"
 
@@ -92,6 +93,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const title = typeof body?.title === "string" ? body.title.trim() : undefined
     const ttlDays = Math.max(1, Math.min(MAX_TTL_DAYS, Number(body?.expiresInDays) || DEFAULT_TTL_DAYS))
     const resendShareId = typeof body?.resendShareId === "string" ? body.resendShareId.trim() : ""
+    // Optional "why we recommend" per candidate: { [candidateId]: "note" }.
+    const hrNotes: Record<string, string> = {}
+    if (body?.hrNotes && typeof body.hrNotes === "object") {
+      for (const [cid, note] of Object.entries(body.hrNotes)) {
+        const n = typeof note === "string" ? note.trim().slice(0, 400) : ""
+        if (n) hrNotes[cid] = n
+      }
+    }
 
     // Full-column select first; some deployments may not have run the migration
     // that adds recruiter/account-manager emails yet — degrade to core fields.
@@ -265,7 +274,23 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       screening_verdict: c.screening_verdict,
     }))
 
-    const { error: rowsError } = await supabaseAdmin.from("shortlist_share_candidates").insert(rows)
+    // Snapshot what the client will see. Built before insert so a failure here
+    // is a failed share, not a share with empty cards.
+    let cards = new Map<string, { card: any; participantId: string | null }>()
+    try {
+      cards = await buildClientCardsForJob(id, rows.map((r) => r.candidate_id), hrNotes)
+    } catch (cardErr: any) {
+      logger.warn("Shortlist share: client cards could not be built", { jobId: id, error: cardErr?.message })
+    }
+    const builtAt = new Date().toISOString()
+    const rowsWithCards = rows.map((r) => ({
+      ...r,
+      client_card: cards.get(r.candidate_id)?.card ?? null,
+      card_built_at: cards.has(r.candidate_id) ? builtAt : null,
+      hr_note: hrNotes[r.candidate_id] ?? null,
+    }))
+
+    const { error: rowsError } = await supabaseAdmin.from("shortlist_share_candidates").insert(rowsWithCards)
     if (rowsError) {
       await supabaseAdmin.from("shortlist_shares").delete().eq("id", share.id)
       logger.error("Failed to insert shortlist share candidates", rowsError)
@@ -305,12 +330,25 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       rows,
       url
     )
+    // Visible, retryable delivery state instead of a silent best-effort.
+    await supabaseAdmin
+      .from("shortlist_shares")
+      .update({
+        email_status: emailResult.sent ? "sent" : emailResult.error ? "failed" : "skipped",
+        email_error: emailResult.error,
+        email_sent_at: emailResult.sent ? new Date().toISOString() : null,
+      })
+      .eq("id", share.id)
+
+    const withoutCall = rowsWithCards.filter((r) => r.client_card && !r.client_card.call?.available).map((r) => r.name)
 
     return NextResponse.json({
       share: { ...share, url, candidateCount: rows.length },
       message: `Shortlist shared with ${rows.length} candidate${rows.length === 1 ? "" : "s"}`,
       emailSent: emailResult.sent,
       emailError: emailResult.error,
+      // Shared on résumé only: no usable AI call for these candidates.
+      withoutCallEvidence: withoutCall,
     })
   } catch (error: any) {
     logger.error("Error creating shortlist share", error)
