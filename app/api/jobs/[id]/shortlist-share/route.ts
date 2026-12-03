@@ -47,6 +47,9 @@ async function loadShortlistForJob(jobId: string): Promise<ShareCandidateRow[]> 
       .from("phone_screening_participants")
       .select("candidate_id, ai_score, ai_recommendation")
       .in("candidate_id", candidateIds)
+      // Only this job's calls. Without it a candidate's best score from another
+      // role was shown to this client.
+      .eq("job_id", jobId)
 
     for (const p of participants || []) {
       const cid = String(p?.candidate_id || "")
@@ -160,6 +163,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
             .from("candidate_job_fit")
             .select("candidate_id, fit_score")
             .in("candidate_id", candidateIds)
+            .eq("job_id", id)
           for (const f of fits || []) fitScores[String(f.candidate_id)] = f.fit_score
         }
 
@@ -235,6 +239,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       .from("shortlist_shares")
       .insert({
         job_id: id,
+        client_id: job.client_id || null,
         token,
         title: title || `${job.title || "Job"} — Shortlist`,
         created_by: ctx.authUser.id,
@@ -265,6 +270,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       await supabaseAdmin.from("shortlist_shares").delete().eq("id", share.id)
       logger.error("Failed to insert shortlist share candidates", rowsError)
       return NextResponse.json({ error: rowsError.message }, { status: 500 })
+    }
+
+    // Pipeline: shared candidates are now with the client. Only rows still in
+    // Shortlist move, so a stage HR changed meanwhile is never overwritten.
+    {
+      const { error: stageError } = await supabaseAdmin
+        .from("applications")
+        .update({ status: "client_review" })
+        .in("id", rows.map((r) => r.application_id))
+        .eq("status", "shortlist")
+      if (stageError) logger.warn("Shortlist share: could not move applications to client_review", stageError)
     }
 
     // Attribution: record that this user shared each candidate with the client,
@@ -397,6 +413,22 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
       .eq("job_id", id)
       .maybeSingle()
     if (!share) return NextResponse.json({ error: "Share not found" }, { status: 404 })
+
+    // Candidates still waiting on the client go back to Shortlist; ones the
+    // client already decided keep the stage that decision produced.
+    const { data: pendingRows } = await supabaseAdmin
+      .from("shortlist_share_candidates")
+      .select("application_id")
+      .eq("share_id", shareId)
+      .eq("status", "pending")
+    const pendingAppIds = (pendingRows || []).map((r: any) => r.application_id).filter(Boolean)
+    if (pendingAppIds.length) {
+      await supabaseAdmin
+        .from("applications")
+        .update({ status: "shortlist" })
+        .in("id", pendingAppIds)
+        .eq("status", "client_review")
+    }
 
     await supabaseAdmin.from("shortlist_share_candidates").delete().eq("share_id", shareId)
     const { error: deleteError } = await supabaseAdmin.from("shortlist_shares").delete().eq("id", shareId)

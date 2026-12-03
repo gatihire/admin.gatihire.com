@@ -131,5 +131,7 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next|api|public|login|board).*)"],
+  // /shortlist/<token> is the client's no-login review page; it must never be
+  // sent to the admin login.
+  matcher: ["/((?!_next|api|public|login|board|shortlist).*)"],
 };

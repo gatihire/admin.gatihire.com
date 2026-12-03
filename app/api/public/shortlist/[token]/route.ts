@@ -85,10 +85,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       // "Why this candidate" for the client.
       const { data: fits } = await supabaseAdmin
         .from("candidate_job_fit")
-        .select("candidate_id, fit_score, pros, misses, interview_probes, summary")
+        // pros / misses / interview_probes live inside fit_json — selecting them
+        // as columns failed the query, so "Why we shortlisted" was always empty.
+        .select("candidate_id, fit_score, fit_json, summary")
         .in("candidate_id", candidateIds)
         .eq("job_id", share.job_id)
-      for (const f of fits || []) {
+      for (const f of (fits || []) as any[]) {
         const c = candById.get(String(f.candidate_id))
         if (c) c.__fit = f
       }
@@ -152,11 +154,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
           aiFit: fit
             ? {
-                score: fit.fit_score ?? null,
-                summary: fit.summary || null,
-                pros: parseList(fit.pros).slice(0, 5),
-                misses: parseList(fit.misses).slice(0, 5),
-                interviewProbes: parseList(fit.interview_probes).slice(0, 4),
+                score: fit.fit_score ?? fit.fit_json?.fit_score ?? null,
+                summary: fit.summary || fit.fit_json?.summary || null,
+                pros: parseList(fit.fit_json?.pros).slice(0, 5),
+                misses: parseList(fit.fit_json?.misses).slice(0, 5),
+                // Interview probes are internal guidance, not for the client.
+                interviewProbes: [],
               }
             : null,
 
@@ -214,13 +217,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!row) return NextResponse.json({ error: "Candidate not found in this shortlist" }, { status: 404 })
 
     // Auto-advance the pipeline stage: approve → Interview, reject → Rejected.
-    // Guarded to only move candidates that are still sitting in Shortlist.
+    // Sharing moves candidates to Client review, so accept both stages; anything
+    // further along (interview, offer, hired) was moved by HR and is left alone.
     if (row.application_id) {
       const { error: appError } = await supabaseAdmin
         .from("applications")
         .update({ status: decision === "approved" ? "interview" : "rejected" })
         .eq("id", row.application_id)
-        .eq("status", "shortlist")
+        .in("status", ["shortlist", "client_review"])
       if (appError) logger.error("Failed to auto-advance application after client decision", appError)
     }
 
