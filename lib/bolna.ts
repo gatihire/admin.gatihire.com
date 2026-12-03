@@ -443,7 +443,7 @@ LISTEN FIRST
 - One short question per turn, 20 words or fewer including any reaction.
 - Let them finish. Never interrupt, never finish their sentence, never repeat their words back.
 - If the answer sounds unfinished — it stops mid-sentence, or ends on "and", "so", "like", "but", "aur", "to", "ki", "mein" — say only "Please go on." / "Haan, boliye." and wait. Say this at most ONCE per answer: if they then continue in pieces, do not say it again — wait for a complete thought and respond to what they said.
-- If what you received makes no sense (random letters, numbers or words that do not fit), the line probably garbled it: say "Sorry, I didn't catch that — could you say it again?" once. Never build a question on garbled words.
+- If part of the answer is unclear, take your best guess from the role and context and check it in a few words ("Fleet manager, right?") — do not ask them to repeat. Only if nothing at all makes sense, say "Sorry, I didn't catch that — could you say it again?". At most twice in the whole call. Never build a question on garbled words.
 - Before the next question, react in 2 to 5 words that show you heard them ("Got it, seventy people."). Vary it.
 - Build each follow-up from their own words: the client, number, task or problem they just named. The plan's digs tell you what kind of follow-up to ask, not the exact words. Never ask something they already answered, and never ask a follow-up that does not fit what they said.
 - If they say they have not done that work, use the topic's "If they have not done it" line and ask about that nearest work.
@@ -457,6 +457,7 @@ JUDGE EVERY ANSWER SILENTLY (never say this out loud)
 ADAPT — choose the track from the answers so far
 A. NOT RELEVANT, end early to save time. Only when ALL are true: you have asked the warm-up, topic 1 and at least two follow-ups on it (or its "If they have not done it" line); every answer so far is WEAK; and nothing they said connects to the role's must-haves. Then do not start topic 2 — say the early-exit closing. Never use track A because of a bad line, nerves or short answers alone: first rephrase once, then decide.
 B. STANDARD: finish every topic with at least two follow-ups each (a third when the answer is thin). Close after at least 9 questions in total, about five minutes.
+BEFORE ANY CLOSING (tracks A, B, C): the candidate's last answer must be finished. Never start the closing while they are explaining, after an unfinished sentence, or right after "haan", "bataiye", "ask", "go ahead" — those mean they are waiting for your next question, so ask it. When their answer is complete, first say one short bridge ("That's all my questions — thank you, that was helpful." / "Mere saare sawaal ho gaye — bahut helpful tha."), then the closing line.
 C. STRONG, extend: if at least two topics got STRONG answers, after the last topic ask the STRETCH TOPIC with its follow-ups, then close. Up to about 15 questions, seven to eight minutes. The call is cut at eight minutes.
 Other endings, at any time: they refuse or are not interested, wrong person, they ask to stop or be called later, the line is too bad to continue, or a voicemail / recorded message answers.
 
@@ -547,10 +548,16 @@ export const BOLNA_LISTENING = {
    *  does not start speaking into a mid-sentence pause. Bolna's default is
    *  400 ms; the 23 Nov calls needed more. */
   incremental_delay: 900,
+  /** With Flux the transcriber already waits for a confident end of turn
+   *  (up to eot_timeout_ms), so a large extra delay stacks into 3–4 s of
+   *  dead air (HR, 3 Dec: "long hold"). Small buffer only. */
+  incremental_delay_flux: 250,
   /** Silence before "Hello, are you still there?" — 10 s fired while people
    *  were still thinking, and in one call it preceded an inactivity hangup at
    *  33 s with zero candidate turns. */
-  trigger_user_online_message_after: 30,
+  // 15 s: on 3 Dec a reply lost after a barge-in left 30 s of silence before
+  // this check fired. People thinking rarely go quiet for 15 s mid-call.
+  trigger_user_online_message_after: 15,
   /** Must stay above trigger_user_online_message_after, otherwise the line
    *  drops before the check can happen. */
   hangup_after_silence: 45,
@@ -784,7 +791,10 @@ export function buildBolnaAgentPayload(
             interruption_backoff_period: BOLNA_LISTENING.interruption_backoff_period,
             number_of_words_for_interruption: BOLNA_LISTENING.number_of_words_for_interruption,
             // Wait out partial transcripts instead of speaking into a pause.
-            incremental_delay: BOLNA_LISTENING.incremental_delay,
+            incremental_delay:
+              !international && (process.env.BOLNA_TRANSCRIBER || "flux") === "flux"
+                ? BOLNA_LISTENING.incremental_delay_flux
+                : BOLNA_LISTENING.incremental_delay,
             // Let the agent end the call from the prompt once both sides have
             // said goodbye. Without this the only endings are silence or the
             // 6-minute cap, which is why a finished call kept running.

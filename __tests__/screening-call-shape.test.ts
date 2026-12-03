@@ -105,7 +105,11 @@ test("live payload: voicemail on, no platform goodbye, patient listening", () =>
   assert.notEqual(task.task_config.backchanneling, true, "no agent sounds while the candidate talks")
   assert.equal(task.tools_config.transcriber.model, "flux-general-multi")
   assert.equal(task.tools_config.transcriber.eot_timeout_ms, 3000)
-  assert.ok(task.task_config.incremental_delay >= 900)
+  // Flux waits for end-of-turn itself; extra delay is only a small buffer.
+  assert.ok(task.task_config.incremental_delay <= 300)
+  assert.ok(task.task_config.trigger_user_online_message_after < task.task_config.hangup_after_silence)
+  assert.match(BOLNA_MASTER_PROMPT, /BEFORE ANY CLOSING/)
+  assert.match(BOLNA_MASTER_PROMPT, /"bataiye"/)
 })
 
 test("greeting names the role and never renders an empty name", () => {

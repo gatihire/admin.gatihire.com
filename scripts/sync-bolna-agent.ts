@@ -67,6 +67,8 @@ async function main() {
       ? ["Deepgram English transcriber", transcriber.provider === "deepgram" && transcriber.language === "en", `provider=${transcriber.provider}/${transcriber.language}`]
       : ["Deepgram Flux multilingual", (process.env.BOLNA_TRANSCRIBER || "flux") !== "flux" || transcriber.model === "flux-general-multi", `model=${transcriber.model}/${transcriber.language}`],
     ["feminine Hinglish forms", international || livePrompt.includes("samajh gayi") && !livePrompt.includes("Samajh gaya. Humne"), "prompt"],
+    ["closing waits for a finished answer", international || livePrompt.includes("BEFORE ANY CLOSING"), "prompt"],
+    ["short dead air", international || Number(taskConfig.incremental_delay) <= 300, `incremental_delay=${taskConfig.incremental_delay}`],
     ["voice speed 1.0", Number(tools.synthesizer?.provider_config?.speed) === 1, `speed=${tools.synthesizer?.provider_config?.speed}`],
     ["warm-up question", livePrompt.includes("what does a normal day look like"), "prompt"],
     ["unfinished-answer rule", livePrompt.includes("If the answer sounds unfinished"), "prompt"],
