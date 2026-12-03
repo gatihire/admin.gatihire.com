@@ -28,6 +28,7 @@ import { analyzeCallCoverage, type CallCoverage } from "@/lib/call-coverage"
 import { truthfulSummary, truthfulVerdictSummary } from "@/lib/summary-truth"
 import { planFromUserData } from "@/lib/interview-plan"
 import { analyzeAndStoreInterview } from "@/lib/interview-analysis"
+import { enqueueRecordingArchive } from "@/lib/recording-archive"
 import { HR_EXACT_TIME_SOURCE } from "@/lib/hr-exact-schedule-validation"
 
 // Terminal-execution handling shared by the live webhook and the manual
@@ -1164,6 +1165,15 @@ export async function handleCompletedExecution(
         scheduled_at: callbackAt,
         preference: callbackText,
       },
+    })
+  }
+
+  // Keep our own copy of the recording: Bolna's links expire, and clients may
+  // open a shared shortlist days later. Harmless on re-processing (no-op when
+  // already archived), so it runs regardless of side-effect suppression.
+  if (execution.telephony_data?.recording_url) {
+    enqueueRecordingArchive(participantId).catch((err: any) => {
+      logger.warn("Could not queue recording archive", { participantId, error: err?.message })
     })
   }
 
