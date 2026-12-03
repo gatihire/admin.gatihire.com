@@ -119,8 +119,13 @@ test("language: English default, never asks, switches once", () => {
   assert.match(BOLNA_MASTER_PROMPT, /stay in Hinglish for the rest of the call/)
   assert.doesNotMatch(BOLNA_WELCOME_MESSAGE, /Hindi|English/)
   const p: any = buildBolnaAgentPayload("https://example.com")
-  // nova-3 is English-only; Hindi must reach the LLM as words, not noise.
-  assert.equal(p.agent_config.tasks[0].tools_config.transcriber.provider, "sarvam")
+  // 3 Dec: Sarvam ignored endpointing (agent spoke after every fragment) and
+  // hallucinated keyword loops. Deepgram with endpointing is the default.
+  const tr = p.agent_config.tasks[0].tools_config.transcriber
+  assert.equal(tr.provider, "deepgram")
+  assert.ok(tr.endpointing >= 1400)
+  assert.match(BOLNA_MASTER_PROMPT, /samajh gayi/)
+  assert.doesNotMatch(BOLNA_MASTER_PROMPT.replace(/Never "samajh gaya"[^.]*\./, ""), /Samajh gaya\b/)
 })
 
 test("adaptive: early exit is a finished call, not an incomplete one", async () => {
@@ -199,4 +204,19 @@ test("routing: Indian numbers use the main agent, others the English-only intern
   assert.equal(tr.provider, "deepgram")
   assert.equal(tr.language, "en")
   assert.match(tr.keywords, /citrus/)
+})
+
+test("coverage: a brisk call that covered every topic is complete, not partial", async () => {
+  const { analyzeCallCoverage, FULL_SCREEN_QUESTION_TURNS } = await import("../lib/call-coverage")
+  assert.equal(FULL_SCREEN_QUESTION_TURNS, 8)
+  const plan = buildTemplatePlan({ id: "j", title: "Accounts Executive", skills_must_have: ["Tally"] } as any, { id: "c", total_experience_years: 4 } as any)
+  const lines: string[] = ["assistant: Hi Ravi, this is Aparna from Truckinzy. Do you have about five minutes?", "user: yes"]
+  for (const t of plan.topics) {
+    lines.push(`assistant: ${t.ask_en}`, "user: I reconciled the vendor ledger for forty two suppliers every month in Tally and fixed the mismatches myself")
+    for (const d of t.digs) lines.push(`assistant: ${d.prompt_en}`, "user: around three hundred invoices and I personally matched them against the bank statement")
+  }
+  lines.push("assistant: Thank you for your time. If you're shortlisted for the next round, we'll let you know on WhatsApp. Goodbye.")
+  const c = analyzeCallCoverage({ transcript: lines.join("\n"), plan, durationSec: 216 })
+  assert.ok(c.question_turns >= 8)
+  assert.equal(c.closed_before_coverage, false, c.reasons.join("; "))
 })

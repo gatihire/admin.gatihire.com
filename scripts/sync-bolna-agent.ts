@@ -65,7 +65,9 @@ async function main() {
     ["early-exit closing", livePrompt.includes("Thank you for walking me through your work"), "prompt"],
     international
       ? ["Deepgram English transcriber", transcriber.provider === "deepgram" && transcriber.language === "en", `provider=${transcriber.provider}/${transcriber.language}`]
-      : ["Sarvam transcriber", process.env.BOLNA_TRANSCRIBER === "deepgram" || transcriber.provider === "sarvam", `provider=${transcriber.provider}`],
+      : ["Deepgram transcriber (endpointing works)", process.env.BOLNA_TRANSCRIBER === "sarvam" || transcriber.provider === "deepgram", `provider=${transcriber.provider}`],
+    ["feminine Hinglish forms", livePrompt.includes("samajh gayi") && !livePrompt.includes("Samajh gaya. Humne"), "prompt"],
+    ["voice speed 1.0", Number(tools.synthesizer?.provider_config?.speed) === 1, `speed=${tools.synthesizer?.provider_config?.speed}`],
     ["warm-up question", livePrompt.includes("what does a normal day look like"), "prompt"],
     ["unfinished-answer rule", livePrompt.includes("If the answer sounds unfinished"), "prompt"],
     ["strict hangup rule", String(taskConfig.call_cancellation_prompt || "").includes("Ending without first saying a closing line is never allowed"), "call_cancellation_prompt"],

@@ -16,6 +16,8 @@ import type { InterviewPlan } from "@/lib/interview-plan"
  */
 
 export const MIN_EXPECTED_SECONDS = 270 // 4:30 — the earliest a complete call should close
+/** Question turns that make a short call a full screening, if every topic was covered. */
+export const FULL_SCREEN_QUESTION_TURNS = 8
 export const MIN_TOPIC_EVIDENCE_WORDS = 6
 export const MIN_SUBSTANTIVE_ANSWER_WORDS = 10
 
@@ -366,7 +368,11 @@ export function analyzeCallCoverage(opts: {
     topicsAsked >= plannedTopics &&
     topicsWithEvidence >= plannedTopics &&
     questionTurns >= minQuestionTurns &&
-    duration >= MIN_EXPECTED_SECONDS
+    // Length is a proxy, not the goal. A call that asked and got answers on
+    // every topic with 8+ questions is a full screening even if the candidate
+    // answered briskly (3 Dec: 2/2 topics, 11 questions, 3m36s was filed as
+    // "partial"). The 4:30 floor only applies to calls thin on questions.
+    (duration >= MIN_EXPECTED_SECONDS || questionTurns >= FULL_SCREEN_QUESTION_TURNS)
 
   if (topicsAsked < plannedTopics) {
     reasons.push(`only ${topicsAsked} of ${plannedTopics} topics were asked`)
@@ -377,7 +383,7 @@ export function analyzeCallCoverage(opts: {
   if (questionTurns < minQuestionTurns) {
     reasons.push(`only ${questionTurns} question turns (expected at least ${minQuestionTurns})`)
   }
-  if (duration > 0 && duration < MIN_EXPECTED_SECONDS) {
+  if (duration > 0 && duration < MIN_EXPECTED_SECONDS && questionTurns < FULL_SCREEN_QUESTION_TURNS) {
     const mins = Math.floor(duration / 60)
     const secs = Math.round(duration % 60)
     reasons.push(`call closed at ${mins}m ${secs}s, before the 4m 30s floor`)
