@@ -81,6 +81,7 @@ async function renudgeExistingParticipant(opts: {
       // guard to bypass any more.
       const result = await placeCallImmediately(participantId, {
         force: true,
+        actor: "hr",
       })
       if (result.skipped) {
         return { ok: false, kind: "call", error: result.error || "A call is already in progress" }

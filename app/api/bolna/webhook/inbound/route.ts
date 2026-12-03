@@ -227,7 +227,16 @@ export async function POST(request: NextRequest) {
     const result = await placeBolnaCall({
       to: candidate.phone,
       userData,
+      actor: "candidate",
+      participantId: participant.id,
     })
+
+    if (result.kind === "dial_blocked") {
+      // Already on one of our calls, or dialled moments ago: nothing was placed
+      // and the row's real state must not be overwritten with "failed".
+      logger.warn("Bolna inbound: call held by phone gate", { participantId: participant.id, reason: result.blocked?.reason })
+      return NextResponse.json({ status: "ok" })
+    }
 
     if (!result.success || !result.executionId) {
       await supabaseAdmin

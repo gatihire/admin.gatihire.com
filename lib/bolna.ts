@@ -1,5 +1,6 @@
 import { logger } from "@/lib/logger"
 import { toE164 } from "./phone"
+import type { DialActor, DialBlockReason } from "./call-gate-policy"
 
 const BOLNA_API = "https://api.bolna.ai"
 const BOLNA_WEBHOOK_SOURCE_IP = "13.203.39.153"
@@ -52,6 +53,10 @@ export interface BolnaCallParams {
   userData: Record<string, unknown>
   fromNumber?: string
   scheduledAt?: string
+  /** Who is asking for this call. Drives the phone-number gate in
+   *  `lib/call-gate.ts`; unspecified means an automatic dial (strictest). */
+  actor?: DialActor
+  participantId?: string | null
 }
 
 /**
@@ -68,6 +73,7 @@ export type BolnaFailureKind =
   | "not_configured"   // missing API key / agent id
   | "provider_error"   // 5xx, timeout, rate limit — worth retrying
   | "rejected"         // any other refusal
+  | "dial_blocked"     // our own phone-number gate refused it; nothing was sent
 
 export interface BolnaCallResult {
   success: boolean
@@ -77,6 +83,8 @@ export interface BolnaCallResult {
   /** False when a retry cannot possibly succeed without a human changing something. */
   retryable?: boolean
   httpStatus?: number
+  /** Set when kind is "dial_blocked". */
+  blocked?: { reason: DialBlockReason; retryAfter: Date | null }
 }
 
 const CREDIT_PATTERN =
@@ -145,6 +153,33 @@ export async function placeBolnaCall(params: BolnaCallParams): Promise<BolnaCall
   if (!recipient) {
     logger.error("Invalid phone number", { to: params.to, recipient })
     return { success: false, error: "Invalid phone number", kind: "invalid_number", retryable: false }
+  }
+
+  // One gate per phone number, whatever row, campaign or path asked. A refusal
+  // here means nothing was dialled; it is not a provider failure.
+  // Loaded lazily: the gate needs the database, and this module is imported by
+  // pure tests that have no Supabase environment. If the gate itself cannot
+  // run (no database config), the call proceeds and the failure is logged;
+  // a refusal from a working gate is always honoured.
+  let gate: Awaited<ReturnType<typeof import("./call-gate")["checkAndClaimDial"]>> = { allow: true }
+  try {
+    const { checkAndClaimDial } = await import("./call-gate")
+    gate = await checkAndClaimDial({
+      phoneE164: recipient,
+      actor: params.actor || "system",
+      participantId: params.participantId,
+    })
+  } catch (err: any) {
+    logger.error("Phone gate unavailable; placing call unguarded", { recipient, error: err?.message })
+  }
+  if (!gate.allow) {
+    return {
+      success: false,
+      error: gate.message,
+      kind: "dial_blocked",
+      retryable: gate.retryAfter !== null,
+      blocked: { reason: gate.reason, retryAfter: gate.retryAfter },
+    }
   }
 
   const body: Record<string, unknown> = {

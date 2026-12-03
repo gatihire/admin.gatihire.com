@@ -32,6 +32,7 @@ export async function POST(request: NextRequest) {
     // guard still apply. `bypassCallingHours` is kept only for older callers.
     const result = await placeCallImmediately(participantId, {
       force: true,
+      actor: "hr",
     })
 
     if (!result.success) {
@@ -61,6 +62,10 @@ export async function POST(request: NextRequest) {
           { ...base, liveParticipantId: result.liveParticipantId || null },
           { status: 409 }
         )
+      }
+      if (reason === "dial_blocked") {
+        // Our phone gate held it (dialled minutes ago / daily cap). Not a fault.
+        return NextResponse.json(base, { status: 409 })
       }
       if (reason === "provider_paused") {
         return NextResponse.json({ ...base, paused: true }, { status: 503 })

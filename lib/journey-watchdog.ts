@@ -43,6 +43,8 @@ import { logger } from "@/lib/logger"
  * Ten minutes of grace covers QStash's own delivery jitter.
  */
 const BOOKED_CALL_GRACE_MINUTES = 10
+/** Overdue retries older than this are never auto-dialled. */
+const STALE_RETRY_HOURS = 24
 
 /**
  * After this long with no WhatsApp reply and no call placed, the candidate has
@@ -206,6 +208,10 @@ export async function sweepJourney(opts?: {
       .eq("status", "failed")
       .not("next_retry_at", "is", null)
       .lt("next_retry_at", new Date(Date.now() - BOOKED_CALL_GRACE_MINUTES * 60 * 1000).toISOString())
+      // A retry missed by more than a day is stale: the candidate's situation
+      // has moved on. Waking it silently is how month-old rows rang people out
+      // of nowhere; those belong to a recruiter, not the robot.
+      .gt("next_retry_at", new Date(Date.now() - STALE_RETRY_HOURS * 3600 * 1000).toISOString())
       // A NULL bolna_status means the attempt never got a provider verdict, and
       // those are exactly the rows that need rescuing. `not.is.max_retries` is
       // NOT valid PostgREST (is only accepts null/not_null/true/false/unknown);

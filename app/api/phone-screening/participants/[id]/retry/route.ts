@@ -155,7 +155,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // HR pressed Retry. Calls can happen at any hour; the attempt cap and
     // live-call guard remain in force.
     const actor = ctx.authUser?.email || ctx.authUser?.id || null
-    const result = await placeCallImmediately(participant.id)
+    const result = await placeCallImmediately(participant.id, { actor: "hr" })
 
     if (!result.success) {
       const error = result.error || "Failed to place retry call"

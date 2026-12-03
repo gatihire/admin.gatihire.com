@@ -1096,6 +1096,21 @@ export async function handleCompletedExecution(
     source: "handleCompletedExecution",
   })
 
+  // Screened once is screened. Any other row for this candidate+job must stop
+  // dialling: on 3 Dec a completed call left sibling rows with live retries.
+  if (classification === "screened" && participantMeta?.candidate_id && participantMeta?.job_id) {
+    const { error: siblingError } = await supabaseAdmin
+      .from("phone_screening_participants")
+      .update({ next_retry_at: null, scheduled_call_at: null, needs_manual_followup: false, updated_at: now })
+      .eq("candidate_id", participantMeta.candidate_id)
+      .eq("job_id", participantMeta.job_id)
+      .neq("id", participantId)
+      .or("next_retry_at.not.is.null,scheduled_call_at.not.is.null")
+    if (siblingError) {
+      logger.warn("Could not cancel sibling retries after a screened call", { participantId, error: siblingError.message })
+    }
+  }
+
   // Close the loop in the thread: "Call Now" was tapped, the call happened, and
   // here is what came of it — without this the chat ends on a booking that never
   // resolves.
@@ -1957,8 +1972,10 @@ export async function handleFailedExecution(
   const currentRetryCount = (participant.retry_count || 0) + 1
   const maxRetriesReached = currentRetryCount >= MAX_CALL_ATTEMPTS
 
-  const retryMinutes =
-    execution.status === "no-answer" || execution.status === "busy" ? 15 : 60
+  // "busy" after a few seconds is usually the candidate pressing reject: they
+  // are not free now, so ringing again in 15 minutes is pestering. No answer
+  // waits out the phone gate's automatic cooldown (lib/call-gate.ts).
+  const retryMinutes = execution.status === "busy" ? 120 : 60
 
   const hangupBy = (execution as any)?.hangup_by ?? execution.telephony_data?.hangup_by ?? null
   const hangupReason = execution.telephony_data?.hangup_reason ?? (execution as any)?.hangup_reason ?? null

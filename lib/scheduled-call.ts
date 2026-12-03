@@ -9,6 +9,7 @@
 import { Client } from "@upstash/qstash"
 import { supabaseAdmin } from "@/lib/supabase"
 import { placeBolnaCall, BOLNA_TERMINAL_STATUSES } from "@/lib/bolna"
+import type { DialActor } from "@/lib/call-gate-policy"
 import { getProviderPause, pauseCallsForBalance, clearProviderPauseIfPaused } from "@/lib/provider-health"
 import { buildAlreadyCollectedUserData } from "@/lib/prompt-user-data"
 import { buildResumeInfo } from "@/lib/prompt-user-data"
@@ -391,6 +392,7 @@ export interface PlaceCallResult {
   /** Machine-readable cause when nothing was placed, so callers can tell an
    *  exhausted budget apart from a duplicate dial or a provider rejection. */
   reason?:
+    | "dial_blocked"
     | "attempt_cap"
     | "already_calling"
     | "already_booked"
@@ -464,9 +466,12 @@ export async function placeCallForParticipant(
     guard?: boolean
     /** @deprecated Calling is unrestricted; kept so existing callers keep compiling. */
     bypassCallingHours?: boolean
+    /** Who asked for the call; drives the phone-number gate. Default: automatic. */
+    actor?: DialActor
   }
 ): Promise<PlaceCallResult> {
   const guard = opts?.guard ?? false
+  const actor: DialActor = opts?.actor ?? "system"
 
   logger.info("placeCallForParticipant called", { participantId, guard })
 
@@ -801,7 +806,28 @@ export async function placeCallForParticipant(
   const result = await placeBolnaCall({
     to: candidate.phone,
     userData: toBolnaUserData(userData),
+    actor,
+    participantId,
   })
+
+  if (result.kind === "dial_blocked") {
+    // Our own phone gate refused: nothing was dialled, so this is neither a
+    // provider failure nor an attempt. Move this row's clock past the hold, or
+    // hand it to HR when automatic calling is done for today.
+    const retryAfter = result.blocked?.retryAfter ?? null
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
+    if (row.status === "failed" || row.status === "call_scheduled" || row.status === "scheduled") {
+      patch.next_retry_at = retryAfter ? retryAfter.toISOString() : null
+      if (!retryAfter) patch.needs_manual_followup = true
+    }
+    await supabaseAdmin.from("phone_screening_participants").update(patch).eq("id", participantId)
+    return {
+      success: false,
+      skipped: true,
+      reason: "dial_blocked",
+      error: result.error || "Call held: this number was dialled recently",
+    }
+  }
 
   if (!result.success || !result.executionId) {
     // Nothing was dialled, so `call_attempts` stays untouched — but the reason
@@ -910,6 +936,8 @@ export async function placeCallImmediately(
   participantId: string,
   opts?: {
     force?: boolean
+    /** Who asked for the call; drives the phone-number gate. Default: automatic. */
+    actor?: DialActor
     /** @deprecated Calling is unrestricted; kept so existing callers keep compiling. */
     bypassCallingHours?: boolean
   }
@@ -951,7 +979,7 @@ export async function placeCallImmediately(
     }
   }
 
-  return placeCallForParticipant(participantId, { guard: false })
+  return placeCallForParticipant(participantId, { guard: false, actor: opts?.actor })
 }
 
 /**
@@ -1273,7 +1301,8 @@ export async function scheduleOrPlaceCall(
   }
 
   if (delay <= DIRECT_PLACE_WINDOW_SECONDS) {
-    const placed = await placeCallImmediately(participantId)
+    // Due now: the candidate picked "call me now", so they are the one asking.
+    const placed = await placeCallImmediately(participantId, { actor: "candidate" })
     if (placed.success || placed.skipped) return placed
 
     // Direct placement failed — book a real callback so this is never lost.

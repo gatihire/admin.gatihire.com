@@ -6,6 +6,7 @@
 
 import { supabaseAdmin } from "@/lib/supabase"
 import { placeBolnaCall } from "@/lib/bolna"
+import type { DialActor } from "@/lib/call-gate-policy"
 import { pauseCallsForBalance, getProviderPause } from "@/lib/provider-health"
 import { getWhatsAppService, talentOutreachTemplateName } from "@/lib/whatsapp"
 import { generateJDQuestions } from "@/lib/jd-questions"
@@ -720,6 +721,9 @@ export interface OrchestrateScreeningInput {
   outreachOptions?: {
     skipJobLink?: boolean
   }
+  /** Who asked for "call_now" dials. Default "hr" (a recruiter's button);
+   *  automated runs must pass "system" so the stricter phone gate applies. */
+  dialActor?: DialActor
 }
 
 export interface OrchestrateScreeningResult {
@@ -869,6 +873,12 @@ export async function orchestrateScreening(input: OrchestrateScreeningInput): Pr
   for (const p of insertedParticipants || []) {
     participantByCandidate.set(p.candidate_id, p.id)
   }
+
+  // Newest row wins. Every earlier screening row for the same candidate and job
+  // loses its own retry/callback clock, so only ONE row can ever dial this
+  // person automatically. On 3 Dec nine stale rows each ran a ladder and rang
+  // one candidate nine times in an hour. The old rows keep their history.
+  await retireOlderRetries(job.id, insertedParticipants || [])
 
   let triggered = 0
   let failed = 0
@@ -1041,7 +1051,29 @@ if (i > 0 && i % WHATSAPP_BATCH_SIZE === 0) {
     const result = await placeBolnaCall({
       to: candidate.phone as string,
       userData: toBolnaUserData(userData),
+      actor: input.dialActor || "hr",
+      participantId,
     })
+
+    if (result.kind === "dial_blocked") {
+      // Our phone gate held it: dialled minutes ago, or the daily cap. Nothing
+      // was placed, so this is not a failure and must not start a retry ladder.
+      await supabaseAdmin
+        .from("phone_screening_participants")
+        .update({
+          status: "failed",
+          call_payload_json: userData,
+          generated_questions: generatedQuestions.join("\n"),
+          gemini_prompt_used: geminiPromptUsed,
+          next_retry_at: result.blocked?.retryAfter ? result.blocked.retryAfter.toISOString() : null,
+          needs_manual_followup: result.blocked?.retryAfter ? undefined : true,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("campaign_id", campaign.id)
+        .eq("candidate_id", candidate.id)
+      errors.push(`${candidate.name}: ${result.error}`)
+      continue
+    }
 
     if (result.success && result.executionId) {
       await supabaseAdmin
@@ -1174,6 +1206,24 @@ if (i > 0 && i % WHATSAPP_BATCH_SIZE === 0) {
     nudgeSent,
     skippedNoPhone,
     errors: errors.length > 0 ? errors : undefined,
+  }
+}
+
+/** Clear the automatic retry/callback clocks of older rows for the same
+ *  candidate+job, so a new row never runs a second ladder beside an old one. */
+async function retireOlderRetries(jobId: string, fresh: Array<{ id: string; candidate_id: string }>): Promise<void> {
+  if (!jobId || fresh.length === 0) return
+  const candidateIds = fresh.map((p) => p.candidate_id)
+  const freshIds = fresh.map((p) => p.id)
+  const { error } = await supabaseAdmin
+    .from("phone_screening_participants")
+    .update({ next_retry_at: null, scheduled_call_at: null, updated_at: new Date().toISOString() })
+    .eq("job_id", jobId)
+    .in("candidate_id", candidateIds)
+    .not("id", "in", `(${freshIds.join(",")})`)
+    .or("next_retry_at.not.is.null,scheduled_call_at.not.is.null")
+  if (error) {
+    console.warn("[ORCHESTRATOR] Could not retire older retries:", error.message)
   }
 }
 
