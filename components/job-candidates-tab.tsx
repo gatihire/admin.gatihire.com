@@ -55,6 +55,7 @@ import {
 import { formatDistanceToNow } from "date-fns"
 import { invalidateSessionCache } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
+import { ShareWithClientDialog } from "@/components/share-with-client-dialog"
 import {
   HrActionError,
   actionToast,
@@ -633,6 +634,7 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
   )
   const [interviewSubFilter, setInterviewSubFilter] = useState<string>("all")
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [shareOpen, setShareOpen] = useState(false)
   const [callNowCandidate, setCallNowCandidate] = useState<string | null>(null)
   const [nudgeBusyCandidate, setNudgeBusyCandidate] = useState<string | null>(null)
   // Last HR action per candidate. Toasts vanish; this line stays on the card
@@ -1902,6 +1904,13 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
           </div>
         )}
 
+        <ShareWithClientDialog
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+          jobId={jobId}
+          applicationIds={selectedApplications.map((a) => a.id)}
+          onShared={() => { setSelectedIds(new Set()); onRefresh?.() }}
+        />
         {/* ── Bulk Action Bar ── */}
         <AnimatePresence>
           {selectedApplications.length > 0 && (
@@ -2029,6 +2038,11 @@ export function CandidatesTab({ jobId, applications, loading, activeStage, activ
                       <p className="text-xs opacity-80">Download candidate list with name, email, phone, job title, resume link, and pipeline stage.</p>
                     </TooltipContent>
                   </Tooltip>
+                  {selectedApplications.some((a) => a.status === "shortlist" || a.status === "client_review") ? (
+                    <Button size="sm" className="h-8 text-xs bg-amber-600 hover:bg-amber-700 text-white" onClick={() => setShareOpen(true)}>
+                      Share with client
+                    </Button>
+                  ) : null}
                   <Button variant="outline" size="sm" className="h-8 text-xs" onClick={bulkMove} disabled={bulkBusy}>
                     {bulkBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Move to Stage
                   </Button>

@@ -89,6 +89,11 @@ function escapeHtml(s: string) {
     .replace(/'/g, "&#39;")
 }
 
+/** Raw send (SMTP, else Postmark). Throws on failure — callers explain the reason. */
+export async function sendHtmlEmail(input: SendEmailInput & { text?: string }) {
+  return sendEmail(input)
+}
+
 async function sendEmail(input: SendEmailInput) {
   if (!input.to || !String(input.to).trim()) {
     throw new Error("No recipients defined")

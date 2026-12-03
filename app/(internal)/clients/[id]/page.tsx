@@ -3,6 +3,7 @@ import { notFound } from "next/navigation"
 import { supabaseAdmin } from "@/lib/supabase"
 import { normalizeExternalUrl } from "@/lib/utils"
 import { requireAnyInternalPermission } from "@/lib/server-internal-permissions"
+import { ClientContactsPanel } from "@/components/client-contacts-panel"
 
 export const runtime = "nodejs"
 export const revalidate = 0
@@ -112,6 +113,10 @@ export default async function ClientDetailPage(props: { params: Promise<{ id: st
             <div className="rounded-2xl border bg-white p-6 dark:bg-zinc-900 dark:border-zinc-800">
               <div className="text-sm font-semibold">About {client.name}</div>
               <div className="mt-3 whitespace-pre-wrap text-sm text-muted-foreground">{client.about ? clamp(client.about, 900) : "—"}</div>
+            </div>
+
+            <div className="mt-6">
+              <ClientContactsPanel clientId={client.id} />
             </div>
 
             <div className="mt-6 rounded-2xl border bg-white p-6 dark:bg-zinc-900 dark:border-zinc-800">
