@@ -3,6 +3,7 @@
 -- (generated from pg_policies before the change).
 drop policy if exists "candidates_read_own" on public.candidates;
 drop policy if exists "applications_client_read_own_jobs" on public.applications;
+drop policy if exists "client_users_read_own" on public.client_users;
 
 create policy "Authenticated users can manage fine-tune rows" on public.ai_fine_tune_rows as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
 create policy "Authenticated users can view fine-tune rows" on public.ai_fine_tune_rows as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));

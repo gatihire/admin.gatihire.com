@@ -50,6 +50,14 @@ end $$;
 -- client.gatihire.com subscribes to live changes on applications for its own
 -- jobs (components/jobs/JobDashboardClient.tsx) as the signed-in client user.
 -- Keep exactly that: a client user reads applications of their client's jobs.
+--
+-- client_users has RLS on and had NO policies, so the membership lookup below
+-- would see zero rows for a signed-in client and the dashboard would go quiet.
+-- A user may read their own membership row (and nothing else).
+drop policy if exists "client_users_read_own" on public.client_users;
+create policy "client_users_read_own" on public.client_users
+  for select to authenticated using (auth_user_id = auth.uid());
+
 drop policy if exists "applications_client_read_own_jobs" on public.applications;
 create policy "applications_client_read_own_jobs" on public.applications
   for select to authenticated using (
