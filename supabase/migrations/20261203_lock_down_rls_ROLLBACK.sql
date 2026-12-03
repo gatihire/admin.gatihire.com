@@ -1,0 +1,50 @@
+-- ROLLBACK for 20261203_lock_down_rls.sql — DO NOT run unless the lock-down
+-- broke something. Recreates every policy exactly as it was on 3 Dec 2026
+-- (generated from pg_policies before the change).
+drop policy if exists "candidates_read_own" on public.candidates;
+drop policy if exists "applications_client_read_own_jobs" on public.applications;
+
+create policy "Authenticated users can manage fine-tune rows" on public.ai_fine_tune_rows as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view fine-tune rows" on public.ai_fine_tune_rows as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage learning events" on public.ai_learning_events as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view learning events" on public.ai_learning_events as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage playbook versions" on public.ai_playbook_versions as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view playbook versions" on public.ai_playbook_versions as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage applications" on public.applications as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view applications" on public.applications as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage quality metrics" on public.call_quality_metrics as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view quality metrics" on public.call_quality_metrics as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage transcripts" on public.call_transcripts as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view transcripts" on public.call_transcripts as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Allow all operations on candidates" on public.candidates as PERMISSIVE for ALL to public using (true);
+create policy clients_authenticated_write on public.clients as PERMISSIVE for ALL to authenticated using (true) with check (true);
+create policy "Allow all operations on education" on public.education as PERMISSIVE for ALL to public using (true);
+create policy "Allow all operations on file_storage" on public.file_storage as PERMISSIVE for ALL to public using (true);
+create policy "Allow insert access to authenticated users" on public.job_match_runs as PERMISSIVE for INSERT to authenticated with check (true);
+create policy "Allow update access to authenticated users" on public.job_match_runs as PERMISSIVE for UPDATE to authenticated using (true);
+create policy "Allow authenticated insert/update access" on public.job_matches as PERMISSIVE for ALL to authenticated using (true) with check (true);
+create policy "Allow insert/update access to authenticated users" on public.job_matches as PERMISSIVE for INSERT to authenticated with check (true);
+create policy "Allow update access to authenticated users" on public.job_matches as PERMISSIVE for UPDATE to authenticated using (true);
+create policy "Authenticated users can manage jobs" on public.jobs as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage juicebox contacts" on public.juicebox_contacts as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view juicebox contacts" on public.juicebox_contacts as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage juicebox education" on public.juicebox_education as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view juicebox education" on public.juicebox_education as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage juicebox experience" on public.juicebox_experience as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view juicebox experience" on public.juicebox_experience as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage juicebox profiles" on public.juicebox_profiles as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view juicebox profiles" on public.juicebox_profiles as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage outreach messages" on public.outreach_messages as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view outreach messages" on public.outreach_messages as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Allow all operations on parsing_jobs" on public.parsing_jobs as PERMISSIVE for ALL to public using (true);
+create policy "Authenticated users can manage screening campaigns" on public.phone_screening_campaigns as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view screening campaigns" on public.phone_screening_campaigns as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage screening participants" on public.phone_screening_participants as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view screening participants" on public.phone_screening_participants as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage screening answers" on public.screening_answers as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view screening answers" on public.screening_answers as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage share candidates" on public.shortlist_share_candidates as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view share candidates" on public.shortlist_share_candidates as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can manage shortlist shares" on public.shortlist_shares as PERMISSIVE for ALL to public using ((auth.role() = 'authenticated'::text));
+create policy "Authenticated users can view shortlist shares" on public.shortlist_shares as PERMISSIVE for SELECT to public using ((auth.role() = 'authenticated'::text));
+create policy "Allow all operations on work_experience" on public.work_experience as PERMISSIVE for ALL to public using (true);
