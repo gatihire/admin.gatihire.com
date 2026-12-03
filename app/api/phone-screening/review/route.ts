@@ -13,6 +13,15 @@ export const runtime = "nodejs"
 const VALID_DECISIONS = ["approved", "rejected", "clarify"] as const
 
 /**
+ * Statuses an HR decision may be applied from. `needs_manual_followup` is a
+ * candidate HR has been asked to look at — the review modal opens for them
+ * too — and refusing it as "already handled" (3 Dec, Vivek Singh) left the
+ * Approve button doing nothing. Every decision moves the row out of these
+ * statuses, so a double-click is still refused.
+ */
+const REVIEWABLE_STATUSES = new Set(["needs_review", "needs_manual_followup"])
+
+/**
  * POST /api/phone-screening/review
  *
  * The single endpoint for a human decision on an AI-flagged candidate. The AI
@@ -103,11 +112,11 @@ export async function POST(request: NextRequest) {
         // Idempotency guard. Without it a double-click, or a retry after a
         // partially-applied bulk action, re-sends the rejection template to a
         // candidate who was already told.
-        if (participant.status !== "needs_review") {
+        if (!REVIEWABLE_STATUSES.has(String(participant.status))) {
           results.push({
             participantId,
             success: false,
-            error: `Participant status is "${participant.status}", not "needs_review" — already handled`,
+            error: `This candidate has already moved on (status: ${String(participant.status).replace(/_/g, " ")}). Refresh to see the latest.`,
           })
           continue
         }

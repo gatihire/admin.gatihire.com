@@ -534,7 +534,7 @@ export function PrescreenReviewModal({
                   <p className="text-xs font-semibold text-zinc-700">
                     Step 2 of 2 — confirm
                     <span className="ml-1.5 font-normal text-zinc-500">
-                      {decision === "approved" && "This books the screening call straight away."}
+                      {decision === "approved" && "This sends the call-time options. The call is booked when they pick one."}
                       {decision === "rejected" && "This tells the candidate the role isn't a fit."}
                       {decision === "clarify" && "This sends your question and waits."}
                     </span>
