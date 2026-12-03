@@ -1,3 +1,4 @@
+import { legacyClientDecision } from "@/lib/client-share-status"
 import { NextRequest, NextResponse } from "next/server"
 export const runtime = "nodejs"
 import { supabaseAdmin } from "@/lib/supabase"
@@ -158,7 +159,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     for (const c of (sharesRes.data || []) as any[]) {
       const appId = c?.application_id
       if (!appId || clientShares[appId]) continue
-      clientDecisions[appId] = c.status || null
+      clientDecisions[appId] = legacyClientDecision(c.status)
       clientShares[appId] = {
         status: c.status || "pending",
         sharedAt: c.created_at,

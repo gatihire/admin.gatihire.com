@@ -1,3 +1,4 @@
+import { isClientApproved } from "@/lib/client-share-status"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
@@ -170,7 +171,7 @@ export async function GET(request: NextRequest) {
         const jobId = shareToJob.get(String(row?.share_id || ""))
         if (!jobId || !(jobId in clientDecisions)) return
         const target = clientDecisions[jobId]
-        if (row?.status === "approved") target.approved++
+        if (isClientApproved(row?.status)) target.approved++
         else if (row?.status === "rejected") target.rejected++
         else target.pending++
       })

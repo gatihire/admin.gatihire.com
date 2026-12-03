@@ -6,6 +6,7 @@ import { sendClientShortlistEmail } from "@/lib/mailer"
 import { logger } from "@/lib/logger"
 import { logCandidateActivity } from "@/lib/activity-logger"
 import { buildClientCardsForJob } from "@/lib/client-card-loader"
+import { isClientApproved, legacyClientDecision } from "@/lib/client-share-status"
 
 export const runtime = "nodejs"
 
@@ -408,7 +409,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         decidedCount: candidates.filter((c: any) => c.status !== "pending").length,
         byStatus: {
           pending: candidates.filter((c: any) => c.status === "pending").length,
-          approved: candidates.filter((c: any) => c.status === "approved").length,
+          approved: candidates.filter((c: any) => isClientApproved(c.status)).length,
           rejected: candidates.filter((c: any) => c.status === "rejected").length,
         },
         candidates: candidates.map((c: any) => ({
@@ -416,7 +417,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           name: c.name,
           applicationId: c.application_id,
           candidateId: c.candidate_id,
-          status: c.status,
+          status: legacyClientDecision(c.status),
           decidedAt: c.decided_at,
           decisionNote: c.decision_note,
         })),

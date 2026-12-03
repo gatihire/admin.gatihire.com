@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { logger } from "@/lib/logger"
+import { legacyClientDecision } from "@/lib/client-share-status"
 
 export const runtime = "nodejs"
 
@@ -163,7 +164,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
               }
             : null,
 
-          status: r.status,
+          status: legacyClientDecision(r.status),
           decidedAt: r.decided_at,
           decisionNote: r.decision_note,
         }
@@ -204,7 +205,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const { data: row, error: rowError } = await supabaseAdmin
       .from("shortlist_share_candidates")
       .update({
-        status: decision,
+        // The old share page's "approve" is the portal's first interview round.
+        status: decision === "approved" ? "interview_r1" : decision,
         decided_at: new Date().toISOString(),
         decision_note: note,
       })
@@ -232,7 +234,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       message: `Candidate ${decision}`,
       candidate: {
         id: row.id,
-        status: row.status,
+        status: legacyClientDecision(row.status),
         decidedAt: row.decided_at,
         decisionNote: row.decision_note,
       },
