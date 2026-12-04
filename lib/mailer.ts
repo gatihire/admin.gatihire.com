@@ -37,6 +37,8 @@ type SendEmailInput = {
   subject: string
   html: string
   cc?: string[]
+  /** e.g. a calendar invite: { filename: "invite.ics", content: "...", contentType: "text/calendar" } */
+  attachments?: { filename: string; content: string; contentType: string }[]
 }
 
 type SendClientShortlistEmailInput = {
@@ -113,7 +115,8 @@ async function sendEmail(input: SendEmailInput) {
       to: input.to,
       subject: input.subject,
       html: input.html,
-      ...(input.cc?.length ? { cc: input.cc.join(", ") } : {})
+      ...(input.cc?.length ? { cc: input.cc.join(", ") } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType })) } : {})
     })
 
     return { messageId: info.messageId }
@@ -127,6 +130,7 @@ async function sendEmail(input: SendEmailInput) {
       Subject: input.subject,
       HtmlBody: input.html,
       ...(input.cc?.length ? { Cc: input.cc.join(", ") } : {}),
+      ...(input.attachments?.length ? { Attachments: input.attachments.map((a) => ({ Name: a.filename, Content: Buffer.from(a.content).toString("base64"), ContentType: a.contentType, ContentID: null as any })) } : {}),
       MessageStream: messageStream || undefined
     })
     return { messageId: res.MessageID }

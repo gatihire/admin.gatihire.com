@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { Users, Search, FileText, Settings, ChevronLeft, ChevronRight, Moon, Sun, BarChart, Briefcase, Building2, Shield, CreditCard, Inbox, MessageCircle } from "lucide-react";
+import { Users, Search, FileText, Settings, ChevronLeft, ChevronRight, Moon, Sun, BarChart, Briefcase, Building2, Shield, CreditCard, Inbox, MessageCircle, Handshake } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -15,6 +15,7 @@ interface SidebarProps {
 
 const navItems = [
   { href: "/today", name: "Today", icon: Inbox, anyOf: ["dispatch.view", "applications.view"] },
+  { href: "/client-updates", name: "Client updates", icon: Handshake, anyOf: ["applications.view", "applications.manage"], badgeKey: "clientUpdates" },
   { href: "/whatsapp", name: "WhatsApp", icon: MessageCircle, anyOf: ["applications.view"], badgeKey: "whatsapp" },
   { href: "/upload", name: "Upload", icon: FileText, anyOf: ["candidates.edit"] },
   { href: "/jobs", name: "Jobs", icon: Briefcase, anyOf: ["jobs.view", "jobs.post", "jobs.edit"] },
@@ -34,6 +35,7 @@ export default function Sidebar({ isHrUser = false, permissionKeys = [], isSuper
   const [isDark, setIsDark] = useState(false);
   const [pendingCredits, setPendingCredits] = useState(0);
   const [whatsappUnread, setWhatsappUnread] = useState(0);
+  const [clientUpdates, setClientUpdates] = useState(0);
   const router = useRouter();
   const pathname = usePathname() || "";
 
@@ -108,6 +110,29 @@ export default function Sidebar({ isHrUser = false, permissionKeys = [], isSuper
     return () => { cancelled = true }
   }, [])
 
+  // Client updates: open action items (interview requests, no-shows, offers…).
+  // Cached 60 s like WhatsApp so page changes don't re-run the query.
+  useEffect(() => {
+    let cancelled = false
+    const KEY = "client-updates-count"
+    try {
+      const c = sessionStorage.getItem(KEY)
+      if (c) {
+        const { value, at } = JSON.parse(c)
+        if (Date.now() - at < 60_000) { setClientUpdates(Number(value) || 0); return () => { cancelled = true } }
+      }
+    } catch {}
+    fetch("/api/client-updates?countsOnly=1", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const value = Number(d?.counts?.needsAction) || 0
+        if (!cancelled) setClientUpdates(value)
+        try { sessionStorage.setItem(KEY, JSON.stringify({ value, at: Date.now() })) } catch {}
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [pathname])
+
   const toggleDark = () => {
     setIsDark((prev) => {
       const next = !prev;
@@ -132,6 +157,7 @@ export default function Sidebar({ isHrUser = false, permissionKeys = [], isSuper
   const badges: Record<string, number> = {
     creditRequests: pendingCredits,
     whatsapp: whatsappUnread,
+    clientUpdates,
   }
 
   return (

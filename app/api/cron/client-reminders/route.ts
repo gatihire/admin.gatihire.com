@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { sendHtmlEmail } from "@/lib/mailer"
-import { PORTAL_FROM, explainMailError, isWorkingDayIST, reminderDue, reminderEmailHtml } from "@/lib/portal-share"
+import { PORTAL_FROM, explainMailError, isWorkingDayIST, reminderDue, reminderEmailHtml, signInLink } from "@/lib/portal-share"
 import { portalContacts } from "@/lib/portal-share-data"
 
 export const runtime = "nodejs"
@@ -81,5 +81,47 @@ export async function GET(request: NextRequest) {
     })
     out.push({ jobId: role.jobId, nth, sent: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length })
   }
-  return NextResponse.json({ dry, roles: roles.size, actions: out })
+  // Interviews: remind the client the day before, and chase feedback once.
+  const ivOut: any[] = []
+  const { data: ivs } = await supabaseAdmin
+    .from("client_interviews")
+    .select("id, round, client_id, chosen_slot, outcome, location_or_link, shortlist_share_candidates:share_candidate_id (id, name, shortlist_shares:share_id (job_id, jobs:job_id (title)))")
+    .eq("status", "confirmed")
+    .gte("confirmed_at", new Date(now.getTime() - 30 * 86400_000).toISOString())
+  for (const iv of (ivs || []) as any[]) {
+    const start = Date.parse(iv.chosen_slot?.start || "")
+    if (!Number.isFinite(start)) continue
+    const tomorrow = start > now.getTime() + 6 * 3600_000 && start < now.getTime() + 36 * 3600_000
+    const feedbackDue = start < now.getTime() - 20 * 3600_000 && start > now.getTime() - 10 * 86400_000 && !iv.outcome
+    if (!tomorrow && !feedbackDue) continue
+    const type = tomorrow ? "interview_reminder" : "feedback_reminder"
+    const { data: already } = await supabaseAdmin.from("client_events").select("id").eq("type", type).contains("meta", { interviewId: iv.id }).limit(1)
+    if (already?.length) continue
+    const sc = Array.isArray(iv.shortlist_share_candidates) ? iv.shortlist_share_candidates[0] : iv.shortlist_share_candidates
+    const share = sc && (Array.isArray(sc.shortlist_shares) ? sc.shortlist_shares[0] : sc.shortlist_shares)
+    const job = share && (Array.isArray(share.jobs) ? share.jobs[0] : share.jobs)
+    const name = sc?.name || "the candidate"
+    const title = String(job?.title || "the role").trim()
+    const when = new Date(start).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })
+    if (dry) { ivOut.push({ interviewId: iv.id, type }); continue }
+    const results: Array<{ email: string; ok: boolean; reason: string | null }> = []
+    for (const c of await portalContacts(iv.client_id)) {
+      const link = signInLink(c.email, share?.job_id)
+      try {
+        await sendHtmlEmail({
+          to: c.email,
+          from: PORTAL_FROM(),
+          subject: tomorrow ? `Tomorrow: interview with ${name} · ${when} IST` : `How did ${name}'s interview go? — ${title}`,
+          html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;color:#1c1b19"><p>Hi ${c.name.split(" ")[0]},</p><p>${tomorrow ? `A reminder: your ${Number(iv.round) >= 2 ? "second" : "first"} interview with <b>${name}</b> for <b>${title}</b> is on <b>${when} IST</b>${iv.location_or_link ? ` (${iv.location_or_link})` : ""}.` : `How did the interview with <b>${name}</b> on ${when} go? One click tells us: next round, offer, or not selected.`}</p><p><a href="${link}" style="display:inline-block;background:#0f5c4d;color:#fff;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:9px">${tomorrow ? "Open the profile" : "Give feedback"}</a></p></div>`,
+        })
+        results.push({ email: c.email, ok: true, reason: null })
+      } catch (e) {
+        results.push({ email: c.email, ok: false, reason: explainMailError(e) })
+      }
+    }
+    await supabaseAdmin.from("client_events").insert({ client_id: iv.client_id, share_candidate_id: sc?.id, type, meta: { interviewId: iv.id, results } })
+    ivOut.push({ interviewId: iv.id, type, sent: results.filter((r) => r.ok).length })
+  }
+
+  return NextResponse.json({ dry, roles: roles.size, actions: out, interviews: ivOut })
 }

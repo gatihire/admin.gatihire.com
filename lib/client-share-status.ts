@@ -63,15 +63,15 @@ export function clientShareLabel(s: ClientShareInfo | null | undefined): ClientS
     case "withdrawn":
       return { id: "withdrawn", label: "Pulled back", tone: "neutral", at: s.withdrawnAt, detail: "The client sees “No longer available”." }
     case "interview_r1":
-      return { id: "r1", label: "Client: Interview R1", tone: "good", at: s.decidedAt, detail: `Moved to interview${by}. Schedule it.` }
+      return { id: "r1", label: "Client: first interview", tone: "good", at: s.decidedAt, detail: `Moved to interview${by}. Schedule it.` }
     case "interview_r2":
-      return { id: "r2", label: "Client: Interview R2", tone: "good", at: s.decidedAt, detail: `Moved to round 2${by}.` }
+      return { id: "r2", label: "Client: second interview", tone: "good", at: s.decidedAt, detail: `Moved to round 2${by}.` }
     case "offer":
       return { id: "offer", label: "Client: Offer", tone: "good", at: s.decidedAt, detail: `Moved to offer${by}.` }
     case "on_hold":
       return { id: "hold", label: "Client: On hold", tone: "warn", at: s.decidedAt, detail: `Put on hold${by}.${s.note ? ` “${s.note}”` : ""}` }
     case "rejected":
-      return { id: "rejected", label: `Client rejected${s.reason ? ` · ${REASON_LABEL[s.reason] || s.reason}` : ""}`, tone: "bad", at: s.decidedAt, detail: `Rejected${by}.${s.note ? ` “${s.note}”` : ""}` }
+      return { id: "rejected", label: `Client: not a fit${s.reason ? ` · ${REASON_LABEL[s.reason] || s.reason}` : ""}`, tone: "bad", at: s.decidedAt, detail: `Rejected${by}.${s.note ? ` “${s.note}”` : ""}` }
   }
   if (s.emailStatus === "failed") return { id: "email_failed", label: "Shared · email not sent", tone: "bad", at: s.sharedAt, detail: "In the portal, but the client wasn't emailed. Open Share with client → Retry, or send the sign-in link." }
   if (s.updatedAt) return { id: "updated", label: "Updated · waiting", tone: "info", at: s.updatedAt, detail: "You sent an update; waiting for the client." }
