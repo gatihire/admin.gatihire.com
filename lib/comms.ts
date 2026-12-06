@@ -66,7 +66,7 @@ export async function notifyClient(ctx: Ctx, path: string, build: (c: { first: s
  * `urgent` puts "Action needed" first.
  */
 export async function notifyHr(ctx: Ctx, i: { recruiterEmail?: string | null; subject: string; lines: string[]; urgent?: boolean; next?: string; facts?: [string, unknown][] }) {
-  const to = [...new Set([HR_INBOX(), i.recruiterEmail, process.env.ADMIN_NOTIFY_EMAIL].filter(Boolean).map((x) => String(x).toLowerCase()))]
+  const to = [...new Set([HR_INBOX(), i.recruiterEmail].filter(Boolean).map((x) => String(x).toLowerCase()))]
   const html = layout({
     eyebrow: i.urgent ? { text: "Action needed", tone: "bad" } : { text: "FYI", tone: "info" },
     title: i.subject,
