@@ -8,41 +8,13 @@ import { buildIcs, fmtIst, hrSlotProblem } from "@/lib/interview-ics"
 import { syncInterviewInvite, type InviteOutcome } from "@/lib/interview-invite"
 import { meetConfig } from "@/lib/google-calendar"
 import { loadIv, sendCandidateTimes } from "@/lib/interview-flow"
+import { candidateConfirmedEmail, clientConfirmedEmail, clientNeedsTimesEmail, clientOfferedTimesEmail, type Email } from "@/lib/interview-emails"
+import { textOf } from "@/lib/email-kit"
 
 export const runtime = "nodejs"
 export const maxDuration = 60
 
 const one = (v: any) => (Array.isArray(v) ? v[0] : v)
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
-
-function shell(first: string, body: string, cta: { href: string; label: string }) {
-  return `<!doctype html><html><body style="margin:0;background:#f7f6f3;padding:24px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e7e4dd;border-radius:14px;padding:28px">
-    <div style="font-weight:600;color:#d97706;margin-bottom:18px">GatiHire</div>
-    <p style="margin:0 0 12px;color:#1c1b19">Hi ${esc(first)},</p>${body}
-    <a href="${esc(cta.href)}" style="display:inline-block;background:#0f5c4d;color:#fff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:10px;margin-top:6px">${esc(cta.label)}</a>
-  </div></body></html>`
-}
-
-/** The candidate's own confirmation: time, how to join, three tips. No client portal links. */
-function candidateEmailHtml(i: { first: string; clientName: string; jobTitle: string; rn: string; when: string; mode: string; interviewer: string | null; meetLink: string | null; where: string | null; inviteSent: boolean }) {
-  return `<!doctype html><html><body style="margin:0;background:#f7f6f3;padding:24px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e7e4dd;border-radius:14px;padding:28px;color:#1c1b19">
-    <div style="font-weight:600;color:#d97706;margin-bottom:18px">GatiHire</div>
-    <p style="margin:0 0 12px">Hi ${esc(i.first || "there")},</p>
-    <p style="margin:0 0 12px">Your ${esc(i.rn)} with <b>${esc(i.clientName)}</b> for the <b>${esc(i.jobTitle)}</b> role is confirmed.</p>
-    <p style="margin:0 0 4px;font-size:18px;font-weight:600">${esc(i.when)} IST</p>
-    <p style="margin:0 0 16px;color:#57534e">${esc([i.mode, i.interviewer ? `with ${i.interviewer}` : "", i.where || ""].filter(Boolean).join(" · "))}</p>
-    ${i.meetLink ? `<p style="margin:0 0 16px"><a href="${esc(i.meetLink)}" style="display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:10px">Join Google Meet</a><br><span style="font-size:13px;color:#57534e">${esc(i.meetLink)}</span></p>` : ""}
-    <p style="margin:0 0 6px;font-weight:600">A few tips</p>
-    <ul style="margin:0 0 16px;padding-left:18px;color:#3f3c37">
-      ${i.meetLink ? "<li>Join 5 minutes early from a laptop or phone with a good connection — no app needed on a laptop.</li><li>Sit somewhere quiet with your face clearly visible.</li>" : "<li>Be ready 5 minutes early.</li>"}
-      <li>Keep your résumé handy and be ready to talk about your current role, notice period and expected salary.</li>
-    </ul>
-    <p style="margin:0;color:#57534e;font-size:14px">${i.inviteSent ? "You'll also get a Google Calendar invite — tap “Yes” to add it to your calendar. " : ""}Can't make it? Reply to this email as soon as possible and we'll rearrange it.</p>
-  </div></body></html>`
-}
-
 /**
  * HR actions on a client interview:
  *  confirm      { start }        — candidate agreed this time
@@ -84,11 +56,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return u.toString()
   }
 
-  const emailClient = async (subject: string, body: (c: { name: string; email: string }) => string, cta: string, attach?: { filename: string; content: string; contentType: string }) => {
+  const emailClient = async (build: (c: { first: string; href: string }) => Email, attach?: { filename: string; content: string; contentType: string }) => {
     const results: { name: string; email: string; ok: boolean; reason: string | null }[] = []
     for (const c of await portalContacts(iv.client_id)) {
       try {
-        await sendHtmlEmail({ to: c.email, from: PORTAL_FROM(), subject, html: shell(c.name.split(" ")[0] || "there", body(c), { href: portalLink(c.email), label: cta }), attachments: attach ? [attach] : undefined })
+        const e = build({ first: c.name.split(" ")[0] || "there", href: portalLink(c.email) })
+        await sendHtmlEmail({ to: c.email, from: PORTAL_FROM(), subject: e.subject, html: e.html, text: textOf(e.html), attachments: attach ? [attach] : undefined })
         results.push({ name: c.name, email: c.email, ok: true, reason: null })
       } catch (e) {
         results.push({ name: c.name, email: c.email, ok: false, reason: explainMailError(e) })
@@ -105,7 +78,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const clientName = one((iv as any).clients)?.name || "the company"
   const modeText = ({ video: "Video call", phone: "Phone call", in_person: "In person" } as Record<string, string>)[iv.mode] || ""
-  const joinButton = (link: string) => `<p style="margin:0 0 16px"><a href="${esc(link)}" style="display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:9px">Join Google Meet</a><br><span style="font-size:13px;color:#57534e">${esc(link)}</span></p>`
 
   /**
    * After a confirm (or a successful retry): the client email, and — when
@@ -126,28 +98,18 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         organizerEmail: PORTAL_FROM().replace(/.*</, "").replace(/>.*/, ""),
       }),
     }
-    const emails = await emailClient(
-      isRetry ? `Google Meet link: ${name} · ${fmtIst(start)} IST` : `Interview confirmed: ${name} · ${fmtIst(start)} IST`,
-      () => `<p style="margin:0 0 12px;color:#1c1b19">${isRetry ? `Here is the video link for the ${rn} with ${esc(name)}` : `${esc(name)} has confirmed the ${rn}`} for <b>${esc(jobTitle)}</b>:</p>
-        <p style="margin:0 0 6px;font-size:18px;font-weight:600;color:#1c1b19">${esc(fmtIst(start))} IST</p>
-        <p style="margin:0 0 16px;color:#57534e">${esc([modeText, iv.interviewer_name ? `with ${iv.interviewer_name}` : "", meetLink ? "" : iv.location_or_link || ""].filter(Boolean).join(" · "))}</p>
-        ${meetLink ? joinButton(meetLink) : ""}
-        <p style="margin:0 0 16px;color:#57534e">${invite.state === "sent" ? "A Google Calendar invite from GatiHire is in your inbox — accept it to add it to your calendar." : "The calendar invite is attached."} After the interview, tell us how it went in the portal.</p>`,
-      "Open in the portal",
-      ics
-    )
+    const emails = await emailClient((c) => clientConfirmedEmail({
+      ...c, name, jobTitle, rn, when: fmtIst(start), how: modeText, interviewer: iv.interviewer_name || null, where: meetLink ? null : where,
+      meetLink, inviteSent: invite.state === "sent", by: "hr", retry: isRetry,
+    }), ics)
 
     // Candidate email: only when GatiHire runs invites (Meet on), so behaviour is unchanged while it's off.
     let candidate: { email: string; ok: boolean; reason: string | null } | null = null
     const to = invite.state === "sent" || invite.state === "failed" ? await candidateAddress() : null
     if (to && meetConfig().ready) {
       try {
-        await sendHtmlEmail({
-          to, from: PORTAL_FROM(),
-          subject: `Your interview with ${clientName} · ${fmtIst(start)} IST`,
-          html: candidateEmailHtml({ first, clientName, jobTitle, rn, when: fmtIst(start), mode: modeText, interviewer: iv.interviewer_name, meetLink, where: meetLink ? null : where, inviteSent: invite.state === "sent" }),
-          attachments: ics ? [ics] : undefined,
-        })
+        const e = candidateConfirmedEmail({ first, clientName, jobTitle, rn, when: fmtIst(start), how: modeText, interviewer: iv.interviewer_name || null, where: meetLink ? null : where, meetLink, inviteSent: invite.state === "sent" })
+        await sendHtmlEmail({ to, from: PORTAL_FROM(), subject: e.subject, html: e.html, text: textOf(e.html), attachments: ics ? [ics] : undefined })
         candidate = { email: to, ok: true, reason: null }
       } catch (e) {
         candidate = { email: to, ok: false, reason: explainMailError(e) }
@@ -226,11 +188,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!upd?.length) return NextResponse.json({ error: "This interview can't be changed now. Refresh." }, { status: 409 })
     // Booked time is off: take it off everyone's calendar (re-confirming later revives the same event + link).
     if ((iv as any).calendar_event_id) await syncInterviewInvite(id)
-    const emails = await emailClient(
-      `${first} needs other interview times — ${jobTitle}`,
-      () => `<p style="margin:0 0 16px;color:#1c1b19">${esc(name)} can't make the times you suggested for the ${rn}${reason ? ` (“${esc(reason)}”)` : ""}. Please pick a few new ones — it takes a minute.</p>`,
-      "Choose new times"
-    )
+    const emails = await emailClient((c) => clientNeedsTimesEmail({ ...c, name, jobTitle, rn, reason, afterConfirm: iv.status === "confirmed" }))
     return finish("interview_candidate_unavailable", { interviewId: id, reason }, emails)
   }
 
@@ -246,11 +204,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       .in("status", ["needs_scheduling", "reschedule_requested", "proposed"])
       .select("id")
     if (!upd?.length) return NextResponse.json({ error: "This interview can't be changed now. Refresh." }, { status: 409 })
-    const emails = await emailClient(
-      `Pick a time for ${first}'s interview — ${jobTitle}`,
-      () => `<p style="margin:0 0 10px;color:#1c1b19">${esc(name)} is available for the ${rn} at:</p><ul style="margin:0 0 16px;padding-left:18px;color:#1c1b19">${offered.map((s) => `<li>${esc(fmtIst(s.start))} IST</li>`).join("")}</ul>`,
-      "Pick a time"
-    )
+    const emails = await emailClient((c) => clientOfferedTimesEmail({ ...c, name, jobTitle, rn, times: offered.map((s) => fmtIst(s.start)) }))
     return finish("interview_times_offered", { interviewId: id, offered }, emails)
   }
 

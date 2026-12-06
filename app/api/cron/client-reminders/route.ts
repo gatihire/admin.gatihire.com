@@ -1,3 +1,6 @@
+import { candidateTomorrowEmail, clientFeedbackEmail, clientTomorrowEmail } from "@/lib/interview-emails"
+import { textOf } from "@/lib/email-kit"
+import { fmtIst } from "@/lib/interview-ics"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { sendHtmlEmail } from "@/lib/mailer"
@@ -105,7 +108,7 @@ export async function GET(request: NextRequest) {
     const job = share && (Array.isArray(share.jobs) ? share.jobs[0] : share.jobs)
     const name = sc?.name || "the candidate"
     const title = String(job?.title || "the role").trim()
-    const when = new Date(start).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })
+    const when = fmtIst(new Date(start).toISOString())
     if (dry) { ivOut.push({ interviewId: iv.id, type }); continue }
     const results: Array<{ email: string; ok: boolean; reason: string | null }> = []
     for (const c of await portalContacts(iv.client_id)) {
@@ -114,8 +117,12 @@ export async function GET(request: NextRequest) {
         await sendHtmlEmail({
           to: c.email,
           from: PORTAL_FROM(),
-          subject: tomorrow ? `Tomorrow: interview with ${name} · ${when} IST` : `How did ${name}'s interview go? — ${title}`,
-          html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;color:#1c1b19"><p>Hi ${c.name.split(" ")[0]},</p><p>${tomorrow ? `A reminder: your ${Number(iv.round) >= 2 ? "second" : "first"} interview with <b>${name}</b> for <b>${title}</b> is on <b>${when} IST</b>${iv.location_or_link && !iv.meet_link ? ` (${iv.location_or_link})` : ""}.${iv.meet_link ? `</p><p><a href="${iv.meet_link}" style="color:#1a73e8;font-weight:600">Join Google Meet</a> · ${iv.meet_link}` : ""}` : `How did the interview with <b>${name}</b> on ${when} go? One click tells us: next round, offer, or not selected.`}</p><p><a href="${link}" style="display:inline-block;background:#0f5c4d;color:#fff;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:9px">${tomorrow ? "Open the profile" : "Give feedback"}</a></p></div>`,
+          ...(() => {
+            const e = tomorrow
+              ? clientTomorrowEmail({ first: c.name.split(" ")[0] || "there", href: link, name, jobTitle: title, rn: Number(iv.round) >= 2 ? "second interview" : "first interview", when, interviewer: iv.interviewer_name || null, meetLink: iv.meet_link || null, where: iv.location_or_link || null })
+              : clientFeedbackEmail({ first: c.name.split(" ")[0] || "there", href: link, name, jobTitle: title, when })
+            return { subject: e.subject, html: e.html, text: textOf(e.html) }
+          })(),
         })
         results.push({ email: c.email, ok: true, reason: null })
       } catch (e) {
@@ -130,8 +137,10 @@ export async function GET(request: NextRequest) {
         await sendHtmlEmail({
           to: iv.candidate_email,
           from: PORTAL_FROM(),
-          subject: `Tomorrow: your interview with ${company} · ${when} IST`,
-          html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;color:#1c1b19"><p>Hi ${first},</p><p>A reminder: your interview with <b>${company}</b> for <b>${title}</b> is on <b>${when} IST</b>${iv.interviewer_name ? ` with ${iv.interviewer_name}` : ""}.</p>${iv.meet_link ? `<p><a href="${iv.meet_link}" style="display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:9px">Join Google Meet</a><br><span style="font-size:13px;color:#57534e">${iv.meet_link}</span></p><p>Join 5 minutes early from somewhere quiet.</p>` : iv.location_or_link ? `<p>${iv.location_or_link}</p>` : ""}<p style="color:#57534e">Can't make it? Reply to this email today so we can rearrange. All the best! — GatiHire</p></div>`,
+          ...(() => {
+            const e = candidateTomorrowEmail({ first, clientName: company, jobTitle: title, when, interviewer: iv.interviewer_name || null, meetLink: iv.meet_link || null, where: iv.location_or_link || null })
+            return { subject: e.subject, html: e.html, text: textOf(e.html) }
+          })(),
         })
         results.push({ email: iv.candidate_email, ok: true, reason: null })
       } catch (e) {

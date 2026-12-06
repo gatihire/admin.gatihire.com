@@ -36,7 +36,7 @@ export function signInLink(email: string, jobId?: string) {
   return u.toString()
 }
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+import { b, esc, items, layout, note, p } from "@/lib/email-kit"
 
 export interface ShareEmailInput {
   contactName: string
@@ -51,32 +51,24 @@ export interface ShareEmailInput {
 
 export function shareEmailSubject(i: Pick<ShareEmailInput, "jobTitle" | "candidates">) {
   const n = i.candidates.length
-  return `${n} new candidate${n === 1 ? "" : "s"} shortlisted — ${i.jobTitle}`
+  return `${n} new candidate${n === 1 ? "" : "s"} for ${i.jobTitle}`
 }
 
 /** No phone numbers, emails or CVs in the email: everything is behind sign-in. */
 export function shareEmailHtml(i: ShareEmailInput) {
   const first = (i.contactName || "").split(" ")[0] || "there"
-  const link = signInLink(i.contactEmail, i.jobId)
-  const rows = i.candidates
-    .map(
-      (c) => `<tr><td style="padding:10px 0;border-top:1px solid #eee">
-        <div style="font-weight:700;color:#1c1917">${esc(c.name)}</div>
-        ${c.role ? `<div style="color:#57534e;font-size:13px">${esc(c.role)}</div>` : ""}
-        ${c.note ? `<div style="color:#44403c;font-size:13px;margin-top:4px">“${esc(c.note)}”</div>` : ""}
-      </td></tr>`
-    )
-    .join("")
-  return `<!doctype html><html><body style="margin:0;background:#faf7f2;padding:24px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #eee;border-radius:14px;padding:28px">
-    <div style="font-weight:800;color:#d97706;letter-spacing:-.01em;margin-bottom:18px">GatiHire</div>
-    <p style="margin:0 0 12px;color:#1c1917">Hi ${esc(first)},</p>
-    <p style="margin:0 0 16px;color:#1c1917">We've shortlisted <b>${i.candidates.length}</b> candidate${i.candidates.length === 1 ? "" : "s"} for <b>${esc(i.jobTitle)}</b>${i.location ? ` (${esc(i.location)})` : ""} at ${esc(i.clientName)}. Each profile shows why we picked them: CV match, what they told us, and their AI screening call.</p>
-    <table style="width:100%;border-collapse:collapse;margin:0 0 20px">${rows}</table>
-    <a href="${esc(link)}" style="display:inline-block;background:#1c1917;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">Review candidates</a>
-    <p style="margin:18px 0 0;color:#78716c;font-size:12.5px">Sign in with this email address; we'll send you a 6-digit code. Move each candidate to interview, hold, or reject with a reason — your GatiHire team sees it straight away.</p>
-    ${i.senderName ? `<p style="margin:14px 0 0;color:#78716c;font-size:12.5px">Questions? Reply to this email or contact ${esc(i.senderName)}.</p>` : ""}
-  </div></body></html>`
+  const n = i.candidates.length
+  return layout({
+    preheader: `${i.clientName} · ${i.jobTitle}${i.location ? ` · ${i.location}` : ""}`,
+    title: `${n} new candidate${n === 1 ? "" : "s"} for ${i.jobTitle}`,
+    greeting: first,
+    body:
+      p(`We've shortlisted ${n === 1 ? "a candidate" : `${n} candidates`} for ${b(i.jobTitle)}${i.location ? ` in ${esc(i.location)}` : ""}.`) +
+      items(i.candidates.map((c) => ({ title: c.name, sub: c.role, note: c.note }))) +
+      p("Each profile shows the CV match, their answers and the screening call.", { muted: true, small: true }),
+    cta: { href: signInLink(i.contactEmail, i.jobId), label: "Review candidates" },
+    footer: "Reply to this email with any questions.",
+  })
 }
 
 /** A provider error in words HR can act on. */
@@ -146,14 +138,12 @@ export function updateEmailHtml(i: { contactName: string; contactEmail: string; 
   const u = new URL("/login", EMPLOYER_URL)
   u.searchParams.set("email", i.contactEmail)
   u.searchParams.set("next", `/roles/${i.jobId}?c=${i.shareCandidateId}`)
-  return `<!doctype html><html><body style="margin:0;background:#faf7f2;padding:24px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #eee;border-radius:14px;padding:28px">
-    <div style="font-weight:800;color:#d97706;margin-bottom:18px">GatiHire</div>
-    <p style="margin:0 0 12px;color:#1c1917">Hi ${esc(first)},</p>
-    <p style="margin:0 0 16px;color:#1c1917">We've updated <b>${esc(i.candidateName)}</b>'s profile for <b>${esc(i.jobTitle)}</b>.</p>
-    ${i.note ? `<p style="margin:0 0 16px;color:#44403c">“${esc(i.note)}”</p>` : ""}
-    <a href="${esc(u.toString())}" style="display:inline-block;background:#1c1917;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">See what changed</a>
-  </div></body></html>`
+  return layout({
+    title: `${i.candidateName}'s profile was updated`,
+    greeting: first,
+    body: p(`We've updated ${b(i.candidateName)}'s profile for ${b(i.jobTitle)}.`) + (i.note ? note(i.note, "GatiHire") : ""),
+    cta: { href: u.toString(), label: "See what changed" },
+  })
 }
 
 // ── reminders ───────────────────────────────────────────────────────────────
@@ -182,15 +172,12 @@ export function reminderDue(oldestPendingAt: string, sent: number, lastSentAt: s
 
 export function reminderEmailHtml(i: { contactName: string; contactEmail: string; jobId: string; jobTitle: string; pending: number; nth: 1 | 2 }) {
   const first = (i.contactName || "").split(" ")[0] || "there"
-  const link = signInLink(i.contactEmail, i.jobId)
-  const lead = i.nth === 1
-    ? `<b>${i.pending}</b> candidate${i.pending === 1 ? " is" : "s are"} waiting for your review for <b>${esc(i.jobTitle)}</b>.`
-    : `A gentle nudge: <b>${i.pending}</b> candidate${i.pending === 1 ? " is" : "s are"} still waiting for <b>${esc(i.jobTitle)}</b>. Good candidates often take other offers within a week.`
-  return `<!doctype html><html><body style="margin:0;background:#faf7f2;padding:24px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
-  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #eee;border-radius:14px;padding:28px">
-    <div style="font-weight:800;color:#d97706;margin-bottom:18px">GatiHire</div>
-    <p style="margin:0 0 12px;color:#1c1917">Hi ${esc(first)},</p>
-    <p style="margin:0 0 16px;color:#1c1917">${lead} Each decision takes about a minute: interview, hold, or reject with a reason.</p>
-    <a href="${esc(link)}" style="display:inline-block;background:#1c1917;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">Review candidates</a>
-  </div></body></html>`
+  const who = `${i.pending} candidate${i.pending === 1 ? " is" : "s are"}`
+  return layout({
+    title: i.nth === 1 ? `${who} waiting for your review` : `${who} still waiting`,
+    greeting: first,
+    body: p(`${esc(who)} waiting for ${b(i.jobTitle)}.`) +
+      p(i.nth === 1 ? "Each decision takes about a minute: interview, hold or not a fit." : "Good candidates often take other offers within a week.", { muted: true }),
+    cta: { href: signInLink(i.contactEmail, i.jobId), label: "Review candidates" },
+  })
 }

@@ -1,3 +1,4 @@
+import { textOf } from "@/lib/email-kit"
 import nodemailer from "nodemailer"
 import { ServerClient } from "postmark"
 
@@ -98,7 +99,7 @@ export async function sendHtmlEmail(input: SendEmailInput & { text?: string }) {
   return sendEmail(input)
 }
 
-async function sendEmail(input: SendEmailInput) {
+async function sendEmail(input: SendEmailInput & { text?: string }) {
   if (!input.to || !String(input.to).trim()) {
     throw new Error("No recipients defined")
   }
@@ -118,6 +119,7 @@ async function sendEmail(input: SendEmailInput) {
       to: input.to,
       subject: input.subject,
       html: input.html,
+      text: input.text || textOf(input.html),
       ...(input.cc?.length ? { cc: input.cc.join(", ") } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType })) } : {})
@@ -133,6 +135,7 @@ async function sendEmail(input: SendEmailInput) {
       To: input.to,
       Subject: input.subject,
       HtmlBody: input.html,
+      TextBody: input.text || textOf(input.html),
       ...(input.cc?.length ? { Cc: input.cc.join(", ") } : {}),
       ...(replyTo ? { ReplyTo: replyTo } : {}),
       ...(input.attachments?.length ? { Attachments: input.attachments.map((a) => ({ Name: a.filename, Content: Buffer.from(a.content).toString("base64"), ContentType: a.contentType, ContentID: null as any })) } : {}),

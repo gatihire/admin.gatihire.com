@@ -12,7 +12,8 @@ import { supabaseAdmin } from "@/lib/supabase"
 import { portalContacts } from "@/lib/portal-share-data"
 import { CAL, gfetch, meetConfig } from "@/lib/google-calendar"
 import { handleFlowEvent, loadIv } from "@/lib/interview-flow"
-import { notifyCandidate, notifyClient, notifyHr, shell, esc, ADMIN_URL } from "@/lib/comms"
+import { notifyCandidate, notifyClient, notifyHr, ADMIN_URL } from "@/lib/comms"
+import { candidateMovingEmail, clientDeclinedEmail } from "@/lib/interview-emails"
 import { syncInterviewInvite } from "@/lib/interview-invite"
 import { fmtIst } from "@/lib/interview-ics"
 
@@ -58,8 +59,8 @@ export async function applyRsvp(interviewId: string, event?: any) {
     if (upd?.length) {
       await syncInterviewInvite(interviewId)
       await supabaseAdmin.from("client_events").insert({ client_id: iv.r.client_id, share_candidate_id: iv.ctx.shareCandidateId, type: "client_declined_invite", meta: { interviewId, note: a.clientNote, start: was }, seen_at: now, seen_by: "system" })
-      await notifyClient({ ...iv.ctx, about: "client_declined" }, `Pick a new time for ${iv.first}'s interview`, () => `<p style="margin:0 0 16px">You declined the ${esc(iv.rn)} with ${esc(iv.name)}${was ? ` on ${esc(fmtIst(was))}` : ""}. Send a few new times and we'll pass them to ${esc(iv.first)} straight away.</p>`, { label: "Choose new times", path: iv.portalPath })
-      if (!iv.r.automation_paused) await notifyCandidate({ ...iv.ctx, about: "client_declined" }, iv.candidateEmail, `Your interview with ${iv.clientName} is moving`, shell(iv.first, `<p style="margin:0 0 12px">${esc(iv.clientName)} can't make the ${esc(iv.rn)}${was ? ` on ${esc(fmtIst(was))}` : ""} and will send new times shortly — we'll email you to pick one. Sorry for the change.</p>`))
+      await notifyClient({ ...iv.ctx, about: "client_declined" }, iv.portalPath, (c) => clientDeclinedEmail({ ...c, name: iv.name, rn: iv.rn, was: was ? fmtIst(was) : null }))
+      if (!iv.r.automation_paused) await notifyCandidate({ ...iv.ctx, about: "client_declined" }, iv.candidateEmail, candidateMovingEmail({ first: iv.first, clientName: iv.clientName, rn: iv.rn, was: was ? fmtIst(was) : null }))
       const lastMinute = was ? Date.parse(was) - Date.now() < 3 * 3600_000 : false
       await notifyHr({ ...iv.ctx, about: "client_declined" }, { recruiterEmail: iv.recruiterEmail, urgent: lastMinute, subject: `${iv.clientName} declined ${iv.name}'s interview${lastMinute ? " (last minute)" : ""}`, lines: [`${iv.clientName} declined the calendar invite for ${iv.name}${was ? ` (${fmtIst(was)} IST)` : ""}.`, a.clientNote ? `Note: “${a.clientNote}”` : "", "The client has been asked for new times; the candidate was told."].filter(Boolean), next: lastMinute ? `Call ${iv.first} and apologise for the short notice.` : undefined })
       return { changed: true, what: "client_declined" }

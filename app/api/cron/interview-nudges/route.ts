@@ -4,6 +4,7 @@ import { sweepPendingInvites } from "@/lib/interview-invite"
 import { ensureCalendarWatch, pollRsvps } from "@/lib/calendar-rsvp"
 import { loadIv, selfServeOn, sendCandidateTimes } from "@/lib/interview-flow"
 import { notifyClient, notifyHr } from "@/lib/comms"
+import { clientTimesExpiredEmail } from "@/lib/interview-emails"
 import { nextNudge } from "@/lib/interview-nudge-rules"
 import { fmtIst } from "@/lib/interview-ics"
 
@@ -53,8 +54,8 @@ async function run(request: NextRequest) {
       if (n === "expire") {
         const { data: upd } = await supabaseAdmin.from("client_interviews").update({ status: "reschedule_requested", reschedule_by: "candidate", reschedule_reason: "The candidate didn't pick a time before your times passed.", handled_at: null, updated_at: new Date().toISOString() }).eq("id", r.id).eq("status", r.status).select("id")
         if (upd?.length) {
-          await notifyClient({ ...iv.ctx, about: "times_expired" }, `Send new times for ${iv.first}'s interview`, () => `<p style="margin:0 0 16px">${iv.name} didn't confirm before your suggested times (${(iv.r.proposed_slots || []).map((s: any) => fmtIst(s.start)).join(", ")}) passed. Please send a few new times — we're following up with ${iv.first} too.</p>`, { label: "Choose new times", path: iv.portalPath })
-          await notifyHr({ ...iv.ctx, about: "times_expired" }, { recruiterEmail: iv.recruiterEmail, urgent: true, subject: `${iv.name} didn't pick a time — ${iv.clientName}'s times expired`, lines: [`All of ${iv.clientName}'s times for ${iv.name} have passed without a pick. The client was asked for new times.`], next: `Call ${iv.first} to check they're still interested.` })
+          await notifyClient({ ...iv.ctx, about: "times_expired" }, iv.portalPath, (c) => clientTimesExpiredEmail({ ...c, name: iv.name, times: (iv.r.proposed_slots || []).map((s: any) => fmtIst(s.start)) }))
+          await notifyHr({ ...iv.ctx, about: "times_expired" }, { recruiterEmail: iv.recruiterEmail, urgent: true, subject: `${iv.name} didn't pick a time: ${iv.clientName}'s times expired`, lines: [`All of ${iv.clientName}'s times for ${iv.name} have passed without a pick. The client was asked for new times.`], next: `Call ${iv.first} to check they're still interested.` })
         }
       }
     }
