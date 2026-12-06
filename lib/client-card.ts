@@ -114,6 +114,17 @@ function list(v: unknown, max = 8): string[] {
     .slice(0, max)
 }
 
+/** "2.5 years" / "3 yrs 6 months" → 2.5 / 3.5; "0 years" or text without a number → null (unknown, not a fresher). */
+function yearsOf(v: unknown): number | null {
+  const t = String(v ?? "").toLowerCase()
+  const y = Number((t.match(/(\d+(?:\.\d+)?)\s*(?:years?|yrs?|y\b)/) || [])[1])
+  const m = Number((t.match(/(\d+)\s*(?:months?|mos?)/) || [])[1])
+  const total = (Number.isFinite(y) ? y : 0) + (Number.isFinite(m) ? m / 12 : 0)
+  if (total > 0) return Math.round(total * 10) / 10
+  const bare = Number(t.trim())
+  return Number.isFinite(bare) && bare > 0 && bare < 60 ? bare : null
+}
+
 function num(v: unknown): number | null {
   const n = Number(v)
   return Number.isFinite(n) && n > 0 ? n : null
@@ -275,7 +286,7 @@ export function buildClientCard(input: ClientCardInputs): ClientCard {
       name: str(c.name) || "Candidate",
       current_role: str(c.current_role),
       current_company: str(c.current_company),
-      experience_years: num(c.total_experience_years) ?? num(c.total_experience),
+      experience_years: num(c.total_experience_years) ?? yearsOf(c.total_experience),
       location: str(c.location) || str(c.current_city),
     },
     contact: { phone: str(c.phone), email: str(c.email) },
