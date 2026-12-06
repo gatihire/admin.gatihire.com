@@ -11,6 +11,10 @@
     {
       "path": "/api/cron/client-reminders",
       "schedule": "30 4 * * *"
+    },
+    {
+      "path": "/api/cron/interview-nudges",
+      "schedule": "*/30 * * * *"
     }
   ]
 }
