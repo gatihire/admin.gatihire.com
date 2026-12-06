@@ -16,12 +16,14 @@ export const meetCode = (link: string | null | undefined) => String(link || "").
 
 
 /** The Flow's screen data: heading, subheading and the selectable times. */
-export function flowData(i: { clientName: string; jobTitle: string; how: string; slots: { start: string }[] }) {
+export function flowData(i: { clientName: string; jobTitle: string; how: string; slots: { start: string }[]; all?: { start: string }[] }) {
+  // Ids are the position in the client's ORIGINAL list, so leaving out a booked time never shifts the others.
+  const idOf = (start: string, n: number) => { const k = (i.all || i.slots).findIndex((x) => x.start === start); return `s${k >= 0 ? k : n}` }
   return {
     heading: `Interview with ${i.clientName}`.slice(0, 80),
     subheading: [i.jobTitle, i.how].filter(Boolean).join(" · ").slice(0, 120),
     slots: [
-      ...i.slots.map((s, n) => ({ id: `s${n}`, title: `${fmtIst(s.start)}` })),
+      ...i.slots.map((s, n) => ({ id: idOf(s.start, n), title: `${fmtIst(s.start)}` })),
       { id: "none", title: "None of these work" },
       { id: "no", title: "I'm no longer interested" },
     ],

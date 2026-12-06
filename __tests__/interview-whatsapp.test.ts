@@ -46,3 +46,9 @@ test("flow token is read from response_json (Meta's real shape)", () => {
   assert.equal(nfmFlowToken({ flow_token: "x" }), "x")
   assert.equal(nfmFlowToken({ response_json: "nope" }), null)
 })
+
+test("slot ids stay tied to the client's original list when a time is left out", () => {
+  const all = [{ start: "2026-12-07T05:30:00.000Z" }, { start: "2026-12-07T09:30:00.000Z" }, { start: "2026-12-08T06:30:00.000Z" }]
+  const d = flowData({ clientName: "C", jobTitle: "J", how: "", slots: [all[0], all[2]], all })
+  assert.deepEqual(d.slots.map((s) => s.id), ["s0", "s2", "none", "no"])
+})

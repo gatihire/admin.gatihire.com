@@ -51,14 +51,16 @@ export async function sendInterviewWhatsApp(kind: WaKind, iv: any, opts: { slots
     let k: WaKind = kind
     if (k === "confirmed" && !meetCode(iv.r.meet_link)) k = "confirmed_offline"
     if (k === "tomorrow" && !meetCode(iv.r.meet_link)) return { sent: false, reason: "tomorrow needs a Meet link" }
-    const slots = opts.slots || (iv.r.proposed_slots || []).filter((s: any) => Date.parse(s.start) > Date.now() + 60 * 60_000)
+    // Only times that are still open: never offer one another candidate already booked.
+    const { openSlots } = await import("@/lib/interview-choice")
+    const slots = opts.slots || (await openSlots({ id: iv.r.id, client_id: iv.r.client_id, proposed_slots: iv.r.proposed_slots, duration_min: iv.r.duration_min }))
     if ((k === "pick" || k === "pick_reminder" || k === "new_times") && !slots.length) return { sent: false, reason: "no open times" }
     const when = opts.when || (iv.r.chosen_slot?.start ? `${fmtIst(iv.r.chosen_slot.start)} IST${k === "confirmed_offline" ? ` (${how.toLowerCase()})` : ""}` : undefined)
 
     const c = components(k, {
       first: iv.first, company: iv.clientName, role: iv.jobTitle, when, meetLink: iv.r.meet_link, interviewId: iv.r.id,
       token: flowToken(iv.r.id, iv.r.rounds_of_times || 0),
-      data: flowData({ clientName: iv.clientName, jobTitle: iv.jobTitle, how, slots }),
+      data: flowData({ clientName: iv.clientName, jobTitle: iv.jobTitle, how, slots, all: iv.r.proposed_slots || [] }),
     })
     if (!c) return { sent: false, reason: "no Meet link" }
     const res = await getWhatsAppService().sendTemplateMessage({ to: e164, templateName: c.template, languageCode: "en", components: c.components })
