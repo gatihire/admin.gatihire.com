@@ -5,11 +5,11 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useToast } from "@/hooks/use-toast"
-import { CheckCircle2, Copy, Loader2, RefreshCw, CalendarClock, AlertTriangle, Mail, UserX } from "lucide-react"
+import { CheckCircle2, Copy, Loader2, RefreshCw, CalendarClock, AlertTriangle, Mail, UserX, Video } from "lucide-react"
 import type { ActivityRow, UpdateItem } from "@/lib/client-updates"
 
-type Data = { needs: UpdateItem[]; upcoming: UpdateItem[]; activity: ActivityRow[]; counts: { needsAction: number; upcoming: number; unseen: number }; me: string | null }
-type Tab = "needs" | "upcoming" | "activity"
+type Data = { needs: UpdateItem[]; upcoming: UpdateItem[]; inflight?: UpdateItem[]; activity: ActivityRow[]; counts: { needsAction: number; upcoming: number; unseen: number }; me: string | null; meet?: { on: boolean; organizer: string | null } }
+type Tab = "needs" | "interviews" | "upcoming" | "activity"
 
 const IST = "Asia/Kolkata"
 const fmt = (iso: string) => new Date(iso).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: IST })
@@ -26,7 +26,7 @@ const istToday = (plus = 0) => new Date(Date.now() + 330 * 60_000 + plus * 86400
 const KIND_ICON: Record<string, any> = {
   interview_request: CalendarClock, reschedule_request: CalendarClock, offer_times: CalendarClock,
   candidate_no_show: UserX, client_no_show: UserX, interview_cancelled: AlertTriangle,
-  feedback_overdue: AlertTriangle, offer_response: CheckCircle2, email_failed: Mail, review_overdue: AlertTriangle,
+  feedback_overdue: AlertTriangle, offer_response: CheckCircle2, email_failed: Mail, review_overdue: AlertTriangle, invite_failed: Video, candidate_not_interested: UserX, candidate_no_response: AlertTriangle,
 }
 
 function candidateMessage(i: UpdateItem): string {
@@ -51,6 +51,18 @@ function candidateMessage(i: UpdateItem): string {
   }
 }
 
+type PostResult = { emails?: { name: string; email: string; ok: boolean; reason: string | null }[]; invite?: { state: string; meetLink?: string | null; reason?: string; warning?: string | null }; candidate?: { email: string; ok: boolean; reason: string | null } | null }
+
+/** One line on the Google invite + candidate email, for the toast. */
+function inviteSummary(j: PostResult): { text: string; bad: boolean } | null {
+  const inv = j.invite
+  if (!inv || inv.state === "skipped" || inv.state === "nothing") return null
+  const cand = j.candidate ? (j.candidate.ok ? ` Candidate emailed (${j.candidate.email}).` : ` Candidate email failed: ${j.candidate.reason}.`) : ""
+  if (inv.state === "sent") return { text: `Google Meet invite sent${inv.meetLink ? ` — ${inv.meetLink}` : ""}.${inv.warning ? ` ⚠ ${inv.warning}` : ""}${cand}`, bad: !!inv.warning || (!!j.candidate && !j.candidate.ok) }
+  if (inv.state === "failed") return { text: `Meet invite NOT sent: ${inv.reason}. Client got a calendar file instead — use Retry in Needs action.${cand}`, bad: true }
+  return null
+}
+
 function emailSummary(emails: { name: string; email: string; ok: boolean; reason: string | null }[]) {
   if (!emails?.length) return { text: "No client contact has portal access — tell them yourself.", bad: true }
   const ok = emails.filter((e) => e.ok), bad = emails.filter((e) => !e.ok)
@@ -58,7 +70,7 @@ function emailSummary(emails: { name: string; email: string; ok: boolean; reason
   return { text: `${ok.length ? `Emailed ${ok.map((e) => e.name.split(" ")[0]).join(", ")}. ` : ""}Failed: ${bad.map((e) => `${e.email} — ${e.reason}`).join("; ")}`, bad: true }
 }
 
-function Row({ item, onDone }: { item: UpdateItem; onDone: (key: string, text: string) => void }) {
+function Row({ item, onDone, meetOn }: { item: UpdateItem; onDone: (key: string, text: string) => void; meetOn: boolean }) {
   const { toast } = useToast()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -67,6 +79,8 @@ function Row({ item, onDone }: { item: UpdateItem; onDone: (key: string, text: s
   const [useOther, setUseOther] = useState(!(item.interview?.proposed?.length))
   const [reason, setReason] = useState("")
   const [showUnavail, setShowUnavail] = useState(false)
+  const [candEmail, setCandEmail] = useState(item.interview?.candidateEmail || "")
+  const gatiMeet = item.interview?.mode === "video" && item.interview?.host !== "own"
   const [offer, setOffer] = useState([{ date: istToday(1), time: "11:00" }, { date: istToday(2), time: "15:00" }])
   const Icon = KIND_ICON[item.kind] || AlertTriangle
   const msg = candidateMessage(item)
@@ -78,11 +92,30 @@ function Row({ item, onDone }: { item: UpdateItem; onDone: (key: string, text: s
       const j = await r.json().catch(() => ({}))
       if (!r.ok) { setErr(j.error || "Couldn't save."); toast({ title: "Not saved", description: j.error || "Couldn't save.", variant: "destructive" }); return }
       const e = j.emails ? emailSummary(j.emails) : null
-      toast({ title: `${done} ✓`, description: e?.text, variant: e?.bad ? "destructive" : undefined })
-      onDone(item.key, `${done}${e ? ` · ${e.text}` : ""}`)
+      const inv = inviteSummary(j)
+      const text = [e?.text, inv?.text].filter(Boolean).join(" ")
+      toast({ title: `${done} ✓`, description: text || undefined, variant: e?.bad || inv?.bad ? "destructive" : undefined })
+      onDone(item.key, `${done}${text ? ` · ${text}` : ""}`)
     } catch { setErr("Network problem — nothing was saved.") } finally { setBusy(false) }
   }
   const ivUrl = (a: string) => `/api/client-interviews/${item.interviewId}/${a}`
+  /** Resend / resume, optionally copying the candidate's link for WhatsApp. */
+  const linkAction = async (a: "resend-link" | "resume", copyOnly = false) => {
+    setBusy(true); setErr(null)
+    try {
+      const r = await fetch(ivUrl(a), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) { setErr(j.error || "Couldn't do that."); return }
+      if (copyOnly && j.link) {
+        const first = String(item.candidate || "").split(" ")[0] || "there"
+        await navigator.clipboard.writeText(`Hi ${first}, ${item.clientName} would like to interview you for ${item.jobTitle}. Please pick a time here: ${j.link} — GatiHire`).catch(() => {})
+        toast({ title: "Message with link copied", description: "Paste it into WhatsApp. (The email was re-sent too.)" })
+      } else {
+        toast({ title: a === "resume" ? "Resumed — times re-sent" : "Times email re-sent", description: j.candidate?.ok === false ? `Email failed: ${j.candidate.reason}` : undefined, variant: j.candidate?.ok === false ? "destructive" : undefined })
+      }
+      if (!copyOnly) onDone(item.key, a === "resume" ? "Resumed" : "Link re-sent")
+    } catch { setErr("Network problem — nothing was sent.") } finally { setBusy(false) }
+  }
   const copy = async () => { await navigator.clipboard.writeText(msg).catch(() => {}); toast({ title: "Message copied", description: "Paste it into WhatsApp for the candidate." }) }
 
   return (
@@ -118,8 +151,15 @@ function Row({ item, onDone }: { item: UpdateItem; onDone: (key: string, text: s
               <span className="text-xs text-zinc-500">IST</span>
             </div>
           ) : null}
+          {meetOn ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+              <span>Candidate email for the invite</span>
+              <Input type="email" className="h-8 w-64" value={candEmail} onChange={(e) => setCandEmail(e.target.value)} placeholder="name@example.com" />
+              <span>{gatiMeet ? "We'll create a Google Meet and invite the candidate, the client's contacts and you." : "We'll send a calendar invite to the candidate, the client's contacts and you."}</span>
+            </div>
+          ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" className="h-8 bg-emerald-700 text-xs text-white hover:bg-emerald-800" disabled={busy} onClick={() => post(ivUrl("confirm"), { start: useOther ? istIso(other.date, other.time) : pick }, "Interview confirmed — client emailed with calendar invite")}>
+            <Button size="sm" className="h-8 bg-emerald-700 text-xs text-white hover:bg-emerald-800" disabled={busy} onClick={() => post(ivUrl("confirm"), { start: useOther ? istIso(other.date, other.time) : pick, candidateEmail: meetOn ? candEmail.trim() : undefined }, meetOn ? "Interview confirmed" : "Interview confirmed — client emailed with calendar invite")}>
               {busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}Confirm {useOther ? "this time" : pick ? fmt(pick) : ""}
             </Button>
             <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => setShowUnavail((v) => !v)}>Candidate can&apos;t make any</Button>
@@ -152,6 +192,27 @@ function Row({ item, onDone }: { item: UpdateItem; onDone: (key: string, text: s
         </div>
       ) : null}
 
+      {(item.kind === "candidate_no_response" || item.kind === "candidate_not_interested") && item.interviewId ? (
+        <div className="mt-3 space-y-2 rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800/50">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+            <span>Candidate email</span>
+            <Input type="email" className="h-8 w-64" value={candEmail} onChange={(e) => setCandEmail(e.target.value)} />
+            {candEmail !== (item.interview?.candidateEmail || "") ? <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post(ivUrl("set-email"), { email: candEmail }, "Email updated")}>Save email</Button> : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {item.kind === "candidate_not_interested"
+              ? <Button size="sm" className="h-8 bg-emerald-700 text-xs text-white hover:bg-emerald-800" disabled={busy} onClick={() => linkAction("resume")}>Still interested — resume (re-send times)</Button>
+              : <Button size="sm" className="h-8 bg-emerald-700 text-xs text-white hover:bg-emerald-800" disabled={busy} onClick={() => linkAction("resend-link")}>Resend the times email</Button>}
+            <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => linkAction("resend-link", true)}>Copy link for WhatsApp</Button>
+            <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post(ivUrl("pause"), {}, "You're handling this one — automatic messages paused")}>I&apos;ll handle it (pause automation)</Button>
+            {item.jobId ? <Link className="inline-flex h-8 items-center rounded-md border px-3 text-xs" href={`/jobs/${item.jobId}`}>Pull back on the job page</Link> : null}
+          </div>
+          {(item.interview?.proposed || []).length ? <p className="text-xs text-zinc-500">Agreed a time on the phone? Use Confirm below on the request, or confirm from the job page.</p> : null}
+        </div>
+      ) : null}
+      {item.kind === "invite_failed" && item.interviewId && item.interview?.inviteStatus === "failed" ? (
+        <div className="mt-3"><Button size="sm" className="h-8 bg-emerald-700 text-xs text-white hover:bg-emerald-800" disabled={busy} onClick={() => post(ivUrl("retry-invite"), {}, "Meet invite sent")}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}Retry sending the invite</Button></div>
+      ) : null}
       {(item.kind === "candidate_no_show" || item.kind === "client_no_show" || item.kind === "interview_cancelled") && item.interviewId ? (
         <div className="mt-3"><Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post(ivUrl("done"), {}, "Marked done")}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}I&apos;ve told the candidate — done</Button></div>
       ) : null}
@@ -159,6 +220,38 @@ function Row({ item, onDone }: { item: UpdateItem; onDone: (key: string, text: s
         <div className="mt-3"><Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post("/api/client-updates/seen", { ids: [item.eventId] }, "Marked done")}>Done</Button></div>
       ) : null}
       {err ? <p className="mt-2 text-sm text-rose-600">{err}</p> : null}
+    </li>
+  )
+}
+
+const WAIT: Record<string, { label: string; cls: string }> = {
+  candidate: { label: "Waiting on candidate", cls: "bg-sky-50 text-sky-800" },
+  client: { label: "Waiting on client", cls: "bg-amber-50 text-amber-800" },
+  gatihire: { label: "Needs HR", cls: "bg-rose-50 text-rose-700" },
+  nobody: { label: "On track", cls: "bg-emerald-50 text-emerald-800" },
+}
+
+/** One interview in flight: plain state + who it waits on + expandable timeline. */
+function InterviewRow({ u }: { u: UpdateItem }) {
+  const [open, setOpen] = useState(false)
+  const w = WAIT[u.waitingOn || "nobody"]
+  return (
+    <li className="p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">{u.candidate} · {u.clientName} <span className="font-normal text-zinc-500">· {u.jobTitle}</span></p>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">{u.state}</p>
+        </div>
+        <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${w.cls}`}>{w.label}</span>
+        {u.interview?.meetLink ? <a href={u.interview.meetLink} target="_blank" rel="noreferrer" className="text-xs font-semibold text-[#1a73e8] underline">Meet</a> : null}
+        <button className="text-xs text-zinc-500 underline" onClick={() => setOpen((v) => !v)}>{open ? "Hide" : "Timeline"}{u.timeline?.length ? ` (${u.timeline.length})` : ""}</button>
+      </div>
+      {open ? (
+        <ol className="mt-3 space-y-1 border-l pl-4 text-sm">
+          {(u.timeline || []).map((t, i) => <li key={i} className="text-zinc-600 dark:text-zinc-400"><span className="mr-2 text-xs text-zinc-400">{fmt(t.at)}</span>{t.text}</li>)}
+          {!u.timeline?.length ? <li className="text-zinc-400">No events recorded yet.</li> : null}
+        </ol>
+      ) : null}
     </li>
   )
 }
@@ -188,6 +281,7 @@ export function ClientUpdatesView() {
   const keep = (n: { recruiterEmail?: string | null; clientName: string }) => (!mine || !data?.me || n.recruiterEmail === data.me) && (client === "all" || n.clientName === client)
   const needs = (data?.needs || []).filter(keep)
   const upcoming = (data?.upcoming || []).filter(keep)
+  const inflight = (data?.inflight || []).filter(keep)
   const activity = (data?.activity || []).filter((a) => client === "all" || a.clientName === client)
 
   const markAllSeen = async () => {
@@ -217,7 +311,7 @@ export function ClientUpdatesView() {
       </div>
 
       <div className="mb-4 flex gap-1 border-b">
-        {([["needs", `Needs action`, needs.filter((n) => !done[n.key]).length], ["upcoming", "Upcoming interviews", upcoming.length], ["activity", "All activity", data?.counts.unseen || 0]] as [Tab, string, number][]).map(([id, label, n]) => (
+        {([["needs", `Needs action`, needs.filter((n) => !done[n.key]).length], ["interviews", "Interviews", inflight.length], ["upcoming", "Upcoming", upcoming.length], ["activity", "All activity", data?.counts.unseen || 0]] as [Tab, string, number][]).map(([id, label, n]) => (
           <button key={id} onClick={() => setTab(id)} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === id ? "border-zinc-900 font-semibold text-zinc-900 dark:border-white dark:text-white" : "border-transparent text-zinc-500"}`}>
             {label} <span className={`ml-1 rounded px-1.5 text-xs ${id === "needs" && n ? "bg-amber-100 text-amber-800" : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800"}`}>{n}</span>
           </button>
@@ -232,9 +326,17 @@ export function ClientUpdatesView() {
           <ul className="space-y-3">
             {needs.map((n) => done[n.key] ? (
               <li key={n.key} className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:bg-emerald-950/30"><CheckCircle2 className="h-4 w-4" /><span><b>{n.title}</b> — {done[n.key]}</span></li>
-            ) : <Row key={n.key} item={n} onDone={(k, t) => setDone((d) => ({ ...d, [k]: t }))} />)}
+            ) : <Row key={n.key} item={n} meetOn={!!data.meet?.on} onDone={(k, t) => setDone((d) => ({ ...d, [k]: t }))} />)}
           </ul>
         ) : <p className="rounded-xl border border-dashed p-10 text-center text-sm text-zinc-500">Nothing needs you right now. New client actions appear here and in Today.</p>
+      ) : null}
+
+      {data && tab === "interviews" ? (
+        inflight.length ? (
+          <ul className="divide-y rounded-xl border bg-white dark:bg-zinc-900">
+            {inflight.map((u) => <InterviewRow key={u.key} u={u} />)}
+          </ul>
+        ) : <p className="rounded-xl border border-dashed p-10 text-center text-sm text-zinc-500">No interviews in progress.</p>
       ) : null}
 
       {data && tab === "upcoming" ? (
@@ -243,8 +345,9 @@ export function ClientUpdatesView() {
             {upcoming.map((u) => (
               <li key={u.key} className="flex flex-wrap items-center gap-3 p-4">
                 <CalendarClock className="h-5 w-5 text-emerald-700" />
-                <div className="min-w-0 flex-1"><p className="font-semibold">{u.title}</p><p className="text-sm text-zinc-500">{u.detail}{u.interview?.location ? ` · ${u.interview.location}` : ""} · {u.jobTitle}</p></div>
-                <Button variant="outline" size="sm" className="h-8 text-xs" onClick={async () => { await navigator.clipboard.writeText(`Hi ${String(u.candidate).split(" ")[0]}, reminder: your interview with ${u.clientName} for ${u.jobTitle} is on ${fmt(u.interview!.chosen!)}${u.interview?.location ? ` — ${u.interview.location}` : ""}. All the best! — GatiHire`).catch(() => {}); toast({ title: "Reminder copied", description: "Paste it into WhatsApp for the candidate." }) }}><Copy className="mr-1 h-3.5 w-3.5" />Copy reminder for candidate</Button>
+                <div className="min-w-0 flex-1"><p className="font-semibold">{u.title}</p><p className="text-sm text-zinc-500">{u.detail}{u.interview?.location && !u.interview?.meetLink ? ` · ${u.interview.location}` : ""} · {u.jobTitle}</p></div>
+                {u.interview?.meetLink ? <a href={u.interview.meetLink} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-md bg-[#1a73e8] px-3 text-xs font-semibold text-white"><Video className="mr-1 h-3.5 w-3.5" />Join Meet</a> : null}
+                <Button variant="outline" size="sm" className="h-8 text-xs" onClick={async () => { await navigator.clipboard.writeText(`Hi ${String(u.candidate).split(" ")[0]}, reminder: your interview with ${u.clientName} for ${u.jobTitle} is on ${fmt(u.interview!.chosen!)}${u.interview?.meetLink ? `. Join here: ${u.interview.meetLink} (join 5 min early)` : u.interview?.location ? ` — ${u.interview.location}` : ""}. All the best! — GatiHire`).catch(() => {}); toast({ title: "Reminder copied", description: "Paste it into WhatsApp for the candidate." }) }}><Copy className="mr-1 h-3.5 w-3.5" />Copy reminder for candidate</Button>
               </li>
             ))}
           </ul>

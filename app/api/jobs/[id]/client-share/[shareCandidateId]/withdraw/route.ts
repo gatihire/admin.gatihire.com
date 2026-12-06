@@ -1,3 +1,4 @@
+import { syncInterviewInvite } from "@/lib/interview-invite"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
@@ -33,11 +34,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   if (!updated?.length) return NextResponse.json({ error: "The client just changed this candidate. Refresh and try again." }, { status: 409 })
 
-  await supabaseAdmin
+  const { data: cancelledIvs } = await supabaseAdmin
     .from("client_interviews")
     .update({ status: "cancelled", updated_at: now })
     .eq("share_candidate_id", shareCandidateId)
-    .in("status", ["proposed", "reschedule_requested", "needs_scheduling"])
+    .in("status", ["proposed", "reschedule_requested", "needs_scheduling", "confirmed"])
+    .select("id, calendar_event_id")
+  // Booked interviews: Google tells every guest it's cancelled.
+  for (const c of (cancelledIvs || []) as any[]) if (c.calendar_event_id) await syncInterviewInvite(c.id).catch(() => null)
   if (row.application_id) {
     await supabaseAdmin.from("applications").update({ status: "shortlist" }).eq("id", row.application_id).eq("status", "client_review")
   }

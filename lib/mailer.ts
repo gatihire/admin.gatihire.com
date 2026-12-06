@@ -37,6 +37,8 @@ type SendEmailInput = {
   subject: string
   html: string
   cc?: string[]
+  /** Replies go here; defaults to HR_INBOX (hr@truckinzy.com) so every reply reaches HR. */
+  replyTo?: string
   /** e.g. a calendar invite: { filename: "invite.ics", content: "...", contentType: "text/calendar" } */
   attachments?: { filename: string; content: string; contentType: string }[]
 }
@@ -102,6 +104,7 @@ async function sendEmail(input: SendEmailInput) {
   }
   const { serverToken, messageStream } = getPostmarkConfig()
   const smtpCfg = getSmtpConfig()
+  const replyTo = input.replyTo || process.env.HR_INBOX || undefined
   if (smtpCfg.user && smtpCfg.pass) {
     const transporter = nodemailer.createTransport({
       host: smtpCfg.host,
@@ -116,6 +119,7 @@ async function sendEmail(input: SendEmailInput) {
       subject: input.subject,
       html: input.html,
       ...(input.cc?.length ? { cc: input.cc.join(", ") } : {}),
+      ...(replyTo ? { replyTo } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType })) } : {})
     })
 
@@ -130,6 +134,7 @@ async function sendEmail(input: SendEmailInput) {
       Subject: input.subject,
       HtmlBody: input.html,
       ...(input.cc?.length ? { Cc: input.cc.join(", ") } : {}),
+      ...(replyTo ? { ReplyTo: replyTo } : {}),
       ...(input.attachments?.length ? { Attachments: input.attachments.map((a) => ({ Name: a.filename, Content: Buffer.from(a.content).toString("base64"), ContentType: a.contentType, ContentID: null as any })) } : {}),
       MessageStream: messageStream || undefined
     })

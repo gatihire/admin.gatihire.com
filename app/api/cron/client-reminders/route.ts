@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { sendHtmlEmail } from "@/lib/mailer"
+import { sweepPendingInvites } from "@/lib/interview-invite"
 import { PORTAL_FROM, explainMailError, isWorkingDayIST, reminderDue, reminderEmailHtml, signInLink } from "@/lib/portal-share"
 import { portalContacts } from "@/lib/portal-share-data"
 
@@ -21,7 +22,9 @@ export async function GET(request: NextRequest) {
   }
   const dry = request.nextUrl.searchParams.get("dry") === "1"
   const now = new Date()
-  if (!isWorkingDayIST(now) && !dry) return NextResponse.json({ skipped: "Sunday" })
+  // Google invites the employer app flagged (cancel/restore) — every day, Sundays too.
+  const invites = dry ? [] : await sweepPendingInvites().catch(() => [])
+  if (!isWorkingDayIST(now) && !dry) return NextResponse.json({ skipped: "Sunday", invites })
 
   const { data: rows, error } = await supabaseAdmin
     .from("shortlist_share_candidates")
@@ -85,7 +88,7 @@ export async function GET(request: NextRequest) {
   const ivOut: any[] = []
   const { data: ivs } = await supabaseAdmin
     .from("client_interviews")
-    .select("id, round, client_id, chosen_slot, outcome, location_or_link, shortlist_share_candidates:share_candidate_id (id, name, shortlist_shares:share_id (job_id, jobs:job_id (title)))")
+    .select("id, round, mode, client_id, chosen_slot, outcome, location_or_link, meet_link, invite_status, candidate_email, interviewer_name, clients:client_id (name), shortlist_share_candidates:share_candidate_id (id, name, shortlist_shares:share_id (job_id, jobs:job_id (title)))")
     .eq("status", "confirmed")
     .gte("confirmed_at", new Date(now.getTime() - 30 * 86400_000).toISOString())
   for (const iv of (ivs || []) as any[]) {
@@ -112,16 +115,32 @@ export async function GET(request: NextRequest) {
           to: c.email,
           from: PORTAL_FROM(),
           subject: tomorrow ? `Tomorrow: interview with ${name} · ${when} IST` : `How did ${name}'s interview go? — ${title}`,
-          html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;color:#1c1b19"><p>Hi ${c.name.split(" ")[0]},</p><p>${tomorrow ? `A reminder: your ${Number(iv.round) >= 2 ? "second" : "first"} interview with <b>${name}</b> for <b>${title}</b> is on <b>${when} IST</b>${iv.location_or_link ? ` (${iv.location_or_link})` : ""}.` : `How did the interview with <b>${name}</b> on ${when} go? One click tells us: next round, offer, or not selected.`}</p><p><a href="${link}" style="display:inline-block;background:#0f5c4d;color:#fff;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:9px">${tomorrow ? "Open the profile" : "Give feedback"}</a></p></div>`,
+          html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;color:#1c1b19"><p>Hi ${c.name.split(" ")[0]},</p><p>${tomorrow ? `A reminder: your ${Number(iv.round) >= 2 ? "second" : "first"} interview with <b>${name}</b> for <b>${title}</b> is on <b>${when} IST</b>${iv.location_or_link && !iv.meet_link ? ` (${iv.location_or_link})` : ""}.${iv.meet_link ? `</p><p><a href="${iv.meet_link}" style="color:#1a73e8;font-weight:600">Join Google Meet</a> · ${iv.meet_link}` : ""}` : `How did the interview with <b>${name}</b> on ${when} go? One click tells us: next round, offer, or not selected.`}</p><p><a href="${link}" style="display:inline-block;background:#0f5c4d;color:#fff;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:9px">${tomorrow ? "Open the profile" : "Give feedback"}</a></p></div>`,
         })
         results.push({ email: c.email, ok: true, reason: null })
       } catch (e) {
         results.push({ email: c.email, ok: false, reason: explainMailError(e) })
       }
     }
+    // The candidate's own reminder (GatiHire-hosted invites only).
+    if (tomorrow && iv.invite_status === "sent" && iv.candidate_email) {
+      const first = String(name).split(" ")[0]
+      const company = (Array.isArray(iv.clients) ? iv.clients[0] : iv.clients)?.name || "the company"
+      try {
+        await sendHtmlEmail({
+          to: iv.candidate_email,
+          from: PORTAL_FROM(),
+          subject: `Tomorrow: your interview with ${company} · ${when} IST`,
+          html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;color:#1c1b19"><p>Hi ${first},</p><p>A reminder: your interview with <b>${company}</b> for <b>${title}</b> is on <b>${when} IST</b>${iv.interviewer_name ? ` with ${iv.interviewer_name}` : ""}.</p>${iv.meet_link ? `<p><a href="${iv.meet_link}" style="display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;font-weight:600;padding:11px 18px;border-radius:9px">Join Google Meet</a><br><span style="font-size:13px;color:#57534e">${iv.meet_link}</span></p><p>Join 5 minutes early from somewhere quiet.</p>` : iv.location_or_link ? `<p>${iv.location_or_link}</p>` : ""}<p style="color:#57534e">Can't make it? Reply to this email today so we can rearrange. All the best! — GatiHire</p></div>`,
+        })
+        results.push({ email: iv.candidate_email, ok: true, reason: null })
+      } catch (e) {
+        results.push({ email: iv.candidate_email, ok: false, reason: explainMailError(e) })
+      }
+    }
     await supabaseAdmin.from("client_events").insert({ client_id: iv.client_id, share_candidate_id: sc?.id, type, meta: { interviewId: iv.id, results } })
     ivOut.push({ interviewId: iv.id, type, sent: results.filter((r) => r.ok).length })
   }
 
-  return NextResponse.json({ dry, roles: roles.size, actions: out, interviews: ivOut })
+  return NextResponse.json({ dry, roles: roles.size, actions: out, interviews: ivOut, invites })
 }

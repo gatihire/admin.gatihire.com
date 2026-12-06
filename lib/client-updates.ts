@@ -16,6 +16,9 @@ export type UpdateKind =
   | "offer_response"      // accepted / declined
   | "email_failed"        // a share email didn't reach the client
   | "review_overdue"      // shortlist waiting 4+ days
+  | "invite_failed"       // Google Meet / calendar invite didn't go out (or didn't cancel)
+  | "candidate_not_interested" // candidate clicked "no longer interested" — call them
+  | "candidate_no_response"    // candidate hasn't picked a time (24 h) or couldn't be emailed
 
 export interface UpdateItem {
   key: string
@@ -44,7 +47,22 @@ export interface UpdateItem {
     offered: { start: string }[]
     chosen: string | null
     note: string | null
+    host: string | null
+    meetLink: string | null
+    inviteStatus: string | null
+    inviteError: string | null
+    candidateEmail: string | null
+    candidateResponse: string | null
+    candidateNote: string | null
+    notifiedAt: string | null
+    reminders: number
+    paused: boolean
+    rsvp: string | null
   }
+  /** Interviews tab: where it stands in plain words + who it's waiting on. */
+  state?: string
+  waitingOn?: "candidate" | "client" | "gatihire" | "nobody"
+  timeline?: { at: string; text: string }[]
 }
 
 export interface ActivityRow {
@@ -84,6 +102,56 @@ const EVENT_TEXT: Record<string, (m: any) => string> = {
   email_sent: (m) => `was emailed the shortlist (${m?.email || ""})`,
   email_failed: (m) => `— shortlist email failed: ${m?.reason || ""}`,
   reminder_sent: () => "got a reminder email",
+  interview_confirmed: (m) => `— GatiHire confirmed the interview${m?.start ? ` for ${fmtIst(m.start)}` : ""}${m?.invite === "sent" ? " (Meet invite sent)" : m?.invite === "failed" ? " (Meet invite failed)" : ""} with`,
+  interview_invite_sent: () => "— Meet invite sent (retry) for",
+  candidate_email_sent: (m) => `— candidate emailed the interview details (${m?.email || ""}):`,
+  candidate_email_failed: (m) => `— candidate email failed (${m?.reason || ""}):`,
+}
+
+/** Where an interview stands, for the Interviews tab. */
+function describe(r: any, first: string, client: string): { state: string; waitingOn: "candidate" | "client" | "gatihire" | "nobody" } {
+  const sent = r.candidate_notified_at ? ` · sent ${fmtIst(r.candidate_notified_at)}` : ""
+  if (r.automation_paused) return { state: "HR is handling this one (automatic messages paused)", waitingOn: "gatihire" }
+  if (r.candidate_response === "not_interested") return { state: `${first} said not interested — call them`, waitingOn: "gatihire" }
+  switch (r.status) {
+    case "proposed": return r.candidate_notified_at ? { state: `Waiting for ${first} to pick a time${sent}${r.candidate_reminders ? ` · ${r.candidate_reminders} reminder(s)` : ""}`, waitingOn: "candidate" } : { state: "Requested — not yet sent to the candidate", waitingOn: "gatihire" }
+    case "needs_scheduling":
+      if (r.offered_by === "candidate") return { state: `${first} suggested times — waiting for ${client} to pick`, waitingOn: "client" }
+      if ((r.offered_slots || []).length) return { state: `GatiHire offered times — waiting for ${client}`, waitingOn: "client" }
+      return r.candidate_notified_at ? { state: `Asked ${first} for their times${sent}`, waitingOn: "candidate" } : { state: "Needs times", waitingOn: "gatihire" }
+    case "reschedule_requested":
+      if (r.outcome === "candidate_no_show") return { state: `${first} missed the interview`, waitingOn: "gatihire" }
+      return { state: `${r.reschedule_by === "client" ? client : first} needs another time${r.reschedule_reason ? ` (“${r.reschedule_reason}”)` : ""} — waiting for ${client}'s new times`, waitingOn: "client" }
+    case "confirmed": {
+      const rsvp = r.candidate_rsvp === "accepted" ? ` · ${first} accepted ✓` : r.candidate_rsvp === "tentative" ? ` · ${first}: maybe` : r.invite_status === "sent" ? ` · ${first} hasn't answered the invite` : ""
+      const past = r.chosen_slot?.start && Date.parse(r.chosen_slot.start) < Date.now()
+      return { state: `${past ? "Took place" : "Booked"} ${r.chosen_slot?.start ? fmtIst(r.chosen_slot.start) : ""}${r.meet_link ? " · Meet" : ""}${rsvp}${past && !r.outcome ? ` · waiting for ${client}'s feedback` : ""}`, waitingOn: past ? "client" : "nobody" }
+    }
+  }
+  return { state: String(r.status).replace(/_/g, " "), waitingOn: "nobody" }
+}
+
+const TIMELINE_TEXT = (e: any) => {
+  const m = e.meta || {}
+  const who = e.actor_email && e.actor_email !== "system" ? e.actor_email : null
+  const T: Record<string, string> = {
+    candidate_email_sent: `Email to candidate (${String(m.about || "").replace(/_/g, " ")})`,
+    candidate_email_failed: `Email to candidate FAILED — ${m.reason || ""}`,
+    email_sent: `Email to client (${String(m.about || "").replace(/_/g, " ")})`,
+    email_failed: `Email to client FAILED — ${m.reason || ""}`,
+    interview_confirmed: `Confirmed by HR${m.start ? ` for ${fmtIst(m.start)}` : ""}`,
+    interview_picked: `Client picked ${m.start ? fmtIst(m.start) : "a time"}`,
+    interview_new_times: "Client sent new times",
+    interview_reschedule: `Client rescheduled${m.reason ? ` (“${m.reason}”)` : ""}`,
+    candidate_declined_invite: `Candidate said No in Google Calendar${m.note ? ` (“${m.note}”)` : ""}`,
+    client_declined_invite: `Client said No in Google Calendar${m.note ? ` (“${m.note}”)` : ""}`,
+    candidate_link_resent: "HR resent the candidate link",
+    interview_resumed: "HR resumed scheduling",
+    interview_hr_takeover: "HR took over (automatic messages paused)",
+    interview_hr_handback: "HR handed back to automatic scheduling",
+    interview_feedback: `Client feedback: ${String(m.outcome || "").replace(/_/g, " ")}`,
+  }
+  return `${T[e.type] || String(e.type).replace(/[_:]/g, " ")}${who && !T[e.type]?.includes(who) && e.type.startsWith("interview_") ? ` · ${who}` : ""}`
 }
 
 export async function loadClientUpdates(now = Date.now()) {
@@ -91,7 +159,7 @@ export async function loadClientUpdates(now = Date.now()) {
   const [ivRes, evRes, shareRes, pendRes] = await Promise.all([
     supabaseAdmin
       .from("client_interviews")
-      .select("id, round, mode, status, proposed_slots, offered_slots, chosen_slot, location_or_link, interviewer_name, note, outcome, reschedule_by, reschedule_reason, created_at, updated_at, confirmed_at, handled_at, created_by, client_id, clients:client_id (name), shortlist_share_candidates:share_candidate_id (id, name, shortlist_shares:share_id (job_id, jobs:job_id (title, recruiter_email)))")
+      .select("id, round, mode, status, proposed_slots, offered_slots, chosen_slot, location_or_link, interviewer_name, note, outcome, reschedule_by, reschedule_reason, created_at, updated_at, confirmed_at, handled_at, created_by, client_id, host, meet_link, invite_status, invite_error, candidate_email, candidate_response, candidate_note, candidate_notified_at, candidate_reminders, automation_paused, escalated_at, offered_by, candidate_rsvp, rounds_of_times, clients:client_id (name), shortlist_share_candidates:share_candidate_id (id, name, candidates:candidate_id (email), shortlist_shares:share_id (job_id, jobs:job_id (title, recruiter_email)))")
       .gte("created_at", since60)
       .order("created_at", { ascending: false })
       .limit(500),
@@ -119,6 +187,7 @@ export async function loadClientUpdates(now = Date.now()) {
 
   const needs: UpdateItem[] = []
   const upcoming: UpdateItem[] = []
+  const inflight: UpdateItem[] = []
 
   for (const r of (ivRes.data || []) as any[]) {
     const sc = one(r.shortlist_share_candidates)
@@ -144,6 +213,17 @@ export async function loadClientUpdates(now = Date.now()) {
         offered: r.offered_slots || [],
         chosen: r.chosen_slot?.start || null,
         note: r.note,
+        host: r.host || null,
+        meetLink: r.meet_link || null,
+        inviteStatus: r.invite_status || null,
+        inviteError: r.invite_error || null,
+        candidateEmail: r.candidate_email || one(sc?.candidates)?.email || null,
+        candidateResponse: r.candidate_response || null,
+        candidateNote: r.candidate_note || null,
+        notifiedAt: r.candidate_notified_at || null,
+        reminders: Number(r.candidate_reminders || 0),
+        paused: !!r.automation_paused,
+        rsvp: r.candidate_rsvp || null,
       },
     }
     const first = String(base.candidate).split(" ")[0]
@@ -151,6 +231,28 @@ export async function loadClientUpdates(now = Date.now()) {
     const how = [MODE[r.mode] || null, r.interviewer_name ? `with ${r.interviewer_name}` : null].filter(Boolean).join(" ")
     const open = !r.handled_at
     const age = now - Date.parse(r.updated_at || r.created_at)
+
+    // Google invite problems come first: a booked interview nobody got a link for.
+    if (r.status === "confirmed" && r.invite_status === "failed" && base.interview.chosen && Date.parse(base.interview.chosen) > now - H) {
+      needs.push({ ...base, key: `iv:${r.id}:invite`, kind: "invite_failed", tone: "urgent", at: r.updated_at || r.created_at, title: `Meet invite not sent — ${first}'s ${rn} with ${base.clientName}`, detail: `${fmtIst(base.interview.chosen)} · ${r.invite_error || "Google didn't accept the invite."} The client got the time with a calendar file; retry to send the Meet link.` })
+    } else if (r.invite_status === "cancel_pending" && r.invite_error) {
+      needs.push({ ...base, key: `iv:${r.id}:invite`, kind: "invite_failed", tone: "urgent", at: r.updated_at || r.created_at, title: `Calendar invite still active — ${first}'s ${rn} with ${base.clientName} was cancelled`, detail: `${r.invite_error} We'll keep retrying; or delete it in the interviews calendar and tell guests.` })
+    }
+
+    // Every live interview also goes to the Interviews tab with its state.
+    if (r.status !== "cancelled" && r.status !== "completed") inflight.push({ ...base, key: `all:${r.id}`, kind: "interview_request", tone: "info", at: r.updated_at || r.created_at, title: `${first} · ${rn} · ${base.clientName}`, detail: "", ...describe(r, first, base.clientName) })
+
+    // Self-serve: the candidate picks; HR only steps in when something's off.
+    const selfServe = !!r.candidate_notified_at && !r.automation_paused
+    if ((r.status === "proposed" || r.status === "needs_scheduling") && r.candidate_response === "not_interested" && !r.handled_at) {
+      needs.push({ ...base, key: `iv:${r.id}:ni`, kind: "candidate_not_interested", tone: "urgent", at: r.updated_at, title: `${first} says they're no longer interested — ${base.clientName}`, detail: `${r.candidate_note ? `“${r.candidate_note}” · ` : ""}The client sees “GatiHire is checking with ${first}”. Call, then Pull back (job page) or Resume.` })
+      continue
+    }
+    if (selfServe && (r.status === "proposed" || (r.status === "needs_scheduling" && !r.offered_by)) && open) {
+      if (r.escalated_at) needs.push({ ...base, key: `iv:${r.id}:nr`, kind: "candidate_no_response", tone: "urgent", at: r.escalated_at, title: `${first} hasn't picked a time — ${base.clientName}`, detail: `Times sent ${fmtIst(r.candidate_notified_at)} IST · ${r.candidate_reminders || 0} reminder(s)${(r.rounds_of_times || 0) >= 3 ? " · 3+ rounds of new times — scheduling is stuck" : ""}. Call ${first}, resend or copy the link, or confirm a time for them.` })
+      continue
+    }
+    if (selfServe && r.status === "needs_scheduling" && r.offered_by === "candidate") continue // waiting on the client to pick
 
     if (r.status === "proposed" && open) {
       const re = r.reschedule_by === "client"
@@ -170,7 +272,7 @@ export async function loadClientUpdates(now = Date.now()) {
     } else if (r.status === "confirmed" && base.interview.chosen) {
       const t = Date.parse(base.interview.chosen)
       if (t > now - H && t < now + 14 * 86400_000) {
-        upcoming.push({ ...base, key: `iv:${r.id}`, kind: "interview_request", tone: "info", at: base.interview.chosen, title: `${first} · ${rn} · ${base.clientName}`, detail: `${fmtIst(base.interview.chosen)}${how ? ` · ${how}` : ""}` })
+        upcoming.push({ ...base, key: `iv:${r.id}`, kind: "interview_request", tone: "info", at: base.interview.chosen, title: `${first} · ${rn} · ${base.clientName}`, detail: `${fmtIst(base.interview.chosen)}${how ? ` · ${how}` : ""}${r.invite_status === "sent" ? " · invite sent" : ""}${r.invite_status === "sent" && r.invite_error ? ` · ⚠ ${r.invite_error}` : ""}` })
       } else if (t < now - 72 * H && !r.outcome) {
         needs.push({ ...base, key: `iv:${r.id}:fb`, kind: "feedback_overdue", tone: "action", at: base.interview.chosen, title: `No feedback from ${base.clientName} on ${first}'s ${rn}`, detail: `Interview was ${fmtIst(base.interview.chosen)}. Call the client.` })
       }
@@ -225,9 +327,21 @@ export async function loadClientUpdates(now = Date.now()) {
     })
   }
 
+  // Timeline per interview from the event log (client, candidate, HR, system).
+  const byIv = new Map<string, { at: string; text: string }[]>()
+  for (const e of (evRes.data || []) as any[]) {
+    const id = e.meta?.interviewId
+    if (!id) continue
+    const list = byIv.get(id) || []
+    list.push({ at: e.created_at, text: TIMELINE_TEXT(e) })
+    byIv.set(id, list)
+  }
+  for (const it of inflight) it.timeline = (byIv.get(it.interviewId!) || []).sort((a, b) => a.at.localeCompare(b.at))
+  inflight.sort((a, b) => b.at.localeCompare(a.at))
+
   const rank = { urgent: 0, action: 1, info: 2 }
   needs.sort((a, b) => rank[a.tone] - rank[b.tone] || a.at.localeCompare(b.at))
   upcoming.sort((a, b) => a.at.localeCompare(b.at))
   const actionCount = needs.filter((n) => n.kind !== "review_overdue").length
-  return { needs, upcoming, activity, counts: { needsAction: actionCount, upcoming: upcoming.length, unseen: activity.filter((a) => !a.seen).length } }
+  return { needs, upcoming, activity, inflight, counts: { needsAction: actionCount, upcoming: upcoming.length, unseen: activity.filter((a) => !a.seen).length } }
 }
