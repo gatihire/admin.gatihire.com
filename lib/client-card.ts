@@ -75,6 +75,8 @@ export interface ClientCard {
     must_haves: Array<{ label: string; status: "met" | "partial" | "not_met" | "unknown"; quote: string | null }>
   }
   skills: string[]
+  /** Short AI summary for the client (lib/profile-brief.ts); absent when generation failed. */
+  brief?: import("@/lib/profile-brief").ProfileBrief
 }
 
 export interface ClientCardInputs {

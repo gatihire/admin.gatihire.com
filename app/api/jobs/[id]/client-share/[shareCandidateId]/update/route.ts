@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
 import { buildClientCardsForJob } from "@/lib/client-card-loader"
+import { fillBriefs } from "@/lib/profile-brief-store"
+import { after } from "next/server"
 import { sendHtmlEmail } from "@/lib/mailer"
 import { PORTAL_FROM, explainMailError, updateEmailHtml } from "@/lib/portal-share"
 import { bumpEmployerCache, portalContacts, shareRowForJob } from "@/lib/portal-share-data"
@@ -40,6 +42,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     .eq("id", shareCandidateId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   await bumpEmployerCache(clientId, [shareCandidateId])
+  // The card was rebuilt: write a fresh summary after the response.
+  after(() => fillBriefs([shareCandidateId], { force: true }).then(() => undefined).catch(() => undefined))
 
   const { data: job } = await supabaseAdmin.from("jobs").select("title").eq("id", id).maybeSingle()
   const results: Array<{ name: string; email: string; ok: boolean; reason: string | null }> = []

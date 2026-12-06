@@ -3,6 +3,8 @@ import crypto from "crypto"
 import { supabaseAdmin } from "@/lib/supabase"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
 import { buildClientCardsForJob } from "@/lib/client-card-loader"
+import { fillBriefs } from "@/lib/profile-brief-store"
+import { after } from "next/server"
 import { logCandidateActivity } from "@/lib/activity-logger"
 import { logger } from "@/lib/logger"
 import { CONTACT_COLUMNS } from "@/lib/client-contacts"
@@ -246,6 +248,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   await supabaseAdmin.from("applications").update({ status: "client_review" }).in("id", toShare.map((a) => a.applicationId)).eq("status", "shortlist")
   await bumpEmployerCache(job.client_id, (inserted || []).map((r: any) => r.id))
+  // Profile summaries are written after the response, so sharing stays instant.
+  after(() => fillBriefs((inserted || []).map((r: any) => r.id)).then(() => undefined).catch(() => undefined))
   for (const a of toShare) {
     void logCandidateActivity({
       jobId: id,
