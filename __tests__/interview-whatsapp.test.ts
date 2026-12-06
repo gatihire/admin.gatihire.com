@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { components, flowData, flowToken, meetCode, parseFlowToken } from "../lib/interview-whatsapp-rules"
+import { components, flowData, flowToken, meetCode, nfmFlowToken, parseFlowToken } from "../lib/interview-whatsapp-rules"
 import { INTERVIEW_TEMPLATES, metaPayload } from "../whatsapp/interview-templates"
 
 const ID = "510c6934-52a2-45a3-9f85-b6423222bd25"
@@ -38,4 +38,11 @@ test("every template builds a valid Meta payload", () => {
     assert.ok((t.body.match(/\{\{\d\}\}/g) || []).length === t.samples.length, t.name)
     assert.ok(p.components[0].text.length < 1024)
   }
+})
+
+test("flow token is read from response_json (Meta's real shape)", () => {
+  const nfm = { name: "flow", body: "Sent", response_json: JSON.stringify({ flow_token: `iv:${ID}:0`, choice: "s0", note: "" }) }
+  assert.equal(nfmFlowToken(nfm), `iv:${ID}:0`)
+  assert.equal(nfmFlowToken({ flow_token: "x" }), "x")
+  assert.equal(nfmFlowToken({ response_json: "nope" }), null)
 })

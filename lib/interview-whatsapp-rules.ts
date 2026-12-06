@@ -44,3 +44,10 @@ export function components(kind: WaKind, p: { first: string; company: string; ro
   return { template: process.env[t.env] || t.name, components: out }
 }
 
+
+/** Meta puts flow_token inside nfm_reply.response_json (older payloads also on nfm_reply). */
+export function nfmFlowToken(nfm: any): string | null {
+  if (!nfm) return null
+  if (typeof nfm.flow_token === "string" && nfm.flow_token) return nfm.flow_token
+  try { const j = JSON.parse(nfm.response_json || "{}"); return typeof j.flow_token === "string" ? j.flow_token : null } catch { return null }
+}

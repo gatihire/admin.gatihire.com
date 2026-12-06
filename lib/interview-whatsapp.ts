@@ -16,7 +16,7 @@ import { resolvePhone, toDial } from "@/lib/phone"
 import { fmtIst } from "@/lib/interview-ics"
 import { isAwakeIST } from "@/lib/interview-nudge-rules"
 import type { WaTemplate } from "@/whatsapp/interview-templates"
-import { components, flowData, flowToken, meetCode, parseFlowToken } from "@/lib/interview-whatsapp-rules"
+import { components, flowData, flowToken, meetCode, nfmFlowToken, parseFlowToken } from "@/lib/interview-whatsapp-rules"
 export { flowToken, parseFlowToken, meetCode }
 
 export const waInterviewsOn = () => String(process.env.WHATSAPP_INTERVIEWS_ENABLED || "").toLowerCase() === "true"
@@ -63,7 +63,7 @@ export async function sendInterviewWhatsApp(kind: WaKind, iv: any, opts: { slots
     if (!c) return { sent: false, reason: "no Meet link" }
     const res = await getWhatsAppService().sendTemplateMessage({ to: e164, templateName: c.template, languageCode: "en", components: c.components })
     await log(iv.r.client_id, sc?.id || null, res.success ? "candidate_whatsapp_sent" : "candidate_whatsapp_failed", {
-      interviewId: iv.r.id, about: k, template: c.template,
+      interviewId: iv.r.id, about: k, template: c.template, messageId: res.messageId || null, delivery: res.success ? "accepted" : "failed",
       reason: res.success ? null : [131042, 132001].includes(Number(res.errorCode)) ? "This WhatsApp template isn't approved in Meta yet." : res.error || "WhatsApp send failed",
     })
     return res.success ? { sent: true } : { sent: false, reason: res.error || "failed" }
@@ -91,7 +91,7 @@ async function reply(to: string, text: string) {
  * Returns true when it was an interview Flow (the webhook then stops).
  */
 export async function handleInterviewFlowReply(from: string, nfm: { flow_token?: string; response_json?: string }): Promise<boolean> {
-  const tok = parseFlowToken(nfm?.flow_token)
+  const tok = parseFlowToken(nfmFlowToken(nfm))
   if (!tok) return false
   let resp: any = {}
   try { resp = JSON.parse(nfm.response_json || "{}") } catch {}
@@ -116,5 +116,24 @@ export async function handleInterviewButton(from: string, payload: string): Prom
   const iv = await loadIv(r.id)
   if (iv) await notifyHr({ ...iv.ctx, about: "missed_reply" }, { recruiterEmail: iv.recruiterEmail, urgent: m[2] === "still_interested", subject: `${iv.name} replied on WhatsApp: ${m[2] === "still_interested" ? "still interested" : "not interested"}`, lines: [`After missing the interview with ${iv.clientName}, ${iv.name} tapped “${m[2] === "still_interested" ? "Yes, still interested" : "Not interested"}”.`], next: m[2] === "still_interested" ? "Ask the client for new times, or offer them in admin." : "Pull the candidate back on the job page." })
   await reply(from, m[2] === "still_interested" ? "Thanks. We'll check with the company and get back to you." : "Thanks for letting us know.")
+  return true
+}
+
+/**
+ * Delivery status from Meta for an interview WhatsApp (sent / delivered /
+ * read / failed + reason). Recorded on the client_events row that logged the
+ * send, so admin shows what actually reached the candidate. Returns true if
+ * the message was one of ours.
+ */
+export async function recordInterviewWhatsAppStatus(status: any): Promise<boolean> {
+  const id = status?.id
+  if (!id) return false
+  const { data } = await supabaseAdmin.from("client_events").select("id, meta").eq("type", "candidate_whatsapp_sent").contains("meta", { messageId: id }).limit(1)
+  const row: any = data?.[0]
+  if (!row) return false
+  const err = status.errors?.[0]
+  await supabaseAdmin.from("client_events").update({
+    meta: { ...row.meta, delivery: status.status, deliveredAt: status.status === "delivered" ? new Date().toISOString() : row.meta?.deliveredAt || null, error: err ? `${err.code}: ${err.title || err.message}${err.error_data?.details ? ` (${err.error_data.details})` : ""}` : row.meta?.error || null },
+  }).eq("id", row.id)
   return true
 }
