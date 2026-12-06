@@ -1,0 +1,45 @@
+{
+  "version": "6.0",
+  "screens": [
+    {
+      "id": "PICK_TIME",
+      "title": "Choose your time",
+      "terminal": true,
+      "success": true,
+      "data": {
+        "heading": { "type": "string", "__example__": "Interview with OSL Logistics" },
+        "subheading": { "type": "string", "__example__": "Fleet Manager · Google Meet video call" },
+        "slots": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "id": { "type": "string" }, "title": { "type": "string" } } },
+          "__example__": [
+            { "id": "s0", "title": "Mon 7 Dec, 11:00 am" },
+            { "id": "s1", "title": "Mon 7 Dec, 3:00 pm" },
+            { "id": "none", "title": "None of these work" },
+            { "id": "no", "title": "I'm no longer interested" }
+          ]
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "form",
+            "children": [
+              { "type": "TextHeading", "text": "${data.heading}" },
+              { "type": "TextBody", "text": "${data.subheading}" },
+              { "type": "RadioButtonsGroup", "name": "choice", "label": "Times are in IST", "required": true, "data-source": "${data.slots}" },
+              { "type": "TextArea", "name": "note", "label": "Other times that suit you, or a note", "required": false, "helper-text": "Optional" },
+              {
+                "type": "Footer",
+                "label": "Confirm",
+                "on-click-action": { "name": "complete", "payload": { "choice": "${form.choice}", "note": "${form.note}" } }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

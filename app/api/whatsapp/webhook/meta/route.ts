@@ -1,3 +1,4 @@
+import { handleInterviewButton, handleInterviewFlowReply } from "@/lib/interview-whatsapp"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { logger } from "@/lib/logger"
@@ -189,6 +190,22 @@ async function recordTemplateSend(participantId: string, result: any, extra: Rec
 async function handleIncomingMessage(message: any, contact: any) {
   const phoneNumber = message.from
   const messageType = message.type
+
+  // Client-interview replies (lib/interview-whatsapp.ts) carry their own
+  // interview id: the Flow token "iv:…" or a quick-reply payload "iv:…". They
+  // are not screening-call participants, so route them before that lookup.
+  try {
+    const nfm = messageType === "interactive" && message.interactive?.type === "nfm_reply" ? message.interactive.nfm_reply : null
+    if (nfm && String(nfm.flow_token || "").startsWith("iv:")) {
+      if (await handleInterviewFlowReply(phoneNumber, nfm)) return
+    }
+    const payload = messageType === "button" ? message.button?.payload : message.interactive?.button_reply?.id
+    if (payload && String(payload).startsWith("iv:")) {
+      if (await handleInterviewButton(phoneNumber, String(payload))) return
+    }
+  } catch (e: any) {
+    logger.error("Interview WhatsApp reply failed", { error: e?.message })
+  }
 
   // Is this one of ours?
   //

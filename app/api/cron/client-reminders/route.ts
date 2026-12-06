@@ -1,3 +1,5 @@
+import { sendInterviewWhatsApp } from "@/lib/interview-whatsapp"
+import { loadIv } from "@/lib/interview-flow"
 import { candidateTomorrowEmail, clientFeedbackEmail, clientTomorrowEmail } from "@/lib/interview-emails"
 import { textOf } from "@/lib/email-kit"
 import { fmtIst } from "@/lib/interview-ics"
@@ -143,6 +145,8 @@ export async function GET(request: NextRequest) {
           })(),
         })
         results.push({ email: iv.candidate_email, ok: true, reason: null })
+        const full = await loadIv(iv.id)
+        if (full) await sendInterviewWhatsApp("tomorrow", full)
       } catch (e) {
         results.push({ email: iv.candidate_email, ok: false, reason: explainMailError(e) })
       }

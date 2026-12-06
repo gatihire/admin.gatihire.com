@@ -111,7 +111,7 @@ function Row({ item, onDone, meetOn }: { item: UpdateItem; onDone: (key: string,
         await navigator.clipboard.writeText(`Hi ${first}, ${item.clientName} would like to interview you for ${item.jobTitle}. Please pick a time here: ${j.link} — GatiHire`).catch(() => {})
         toast({ title: "Message with link copied", description: "Paste it into WhatsApp. (The email was re-sent too.)" })
       } else {
-        toast({ title: a === "resume" ? "Resumed — times re-sent" : "Times email re-sent", description: j.candidate?.ok === false ? `Email failed: ${j.candidate.reason}` : undefined, variant: j.candidate?.ok === false ? "destructive" : undefined })
+        toast({ title: a === "resume" ? "Resumed. Times re-sent" : "Times re-sent by email and WhatsApp", description: j.candidate?.ok === false ? `Email failed: ${j.candidate.reason}` : undefined, variant: j.candidate?.ok === false ? "destructive" : undefined })
       }
       if (!copyOnly) onDone(item.key, a === "resume" ? "Resumed" : "Link re-sent")
     } catch { setErr("Network problem — nothing was sent.") } finally { setBusy(false) }
@@ -202,7 +202,7 @@ function Row({ item, onDone, meetOn }: { item: UpdateItem; onDone: (key: string,
           <div className="flex flex-wrap gap-2">
             {item.kind === "candidate_not_interested"
               ? <Button size="sm" className="h-8 bg-emerald-700 text-xs text-white hover:bg-emerald-800" disabled={busy} onClick={() => linkAction("resume")}>Still interested — resume (re-send times)</Button>
-              : <Button size="sm" className="h-8 bg-emerald-700 text-xs text-white hover:bg-emerald-800" disabled={busy} onClick={() => linkAction("resend-link")}>Resend the times email</Button>}
+              : <Button size="sm" className="h-8 bg-emerald-700 text-xs text-white hover:bg-emerald-800" disabled={busy} onClick={() => linkAction("resend-link")}>Resend times (email + WhatsApp)</Button>}
             <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => linkAction("resend-link", true)}>Copy link for WhatsApp</Button>
             <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post(ivUrl("pause"), {}, "You're handling this one — automatic messages paused")}>I&apos;ll handle it (pause automation)</Button>
             {item.jobId ? <Link className="inline-flex h-8 items-center rounded-md border px-3 text-xs" href={`/jobs/${item.jobId}`}>Pull back on the job page</Link> : null}

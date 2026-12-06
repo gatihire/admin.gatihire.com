@@ -16,6 +16,7 @@ import { buildIcs, fmtIst } from "@/lib/interview-ics"
 import { syncInterviewInvite, type InviteOutcome } from "@/lib/interview-invite"
 import { meetConfig } from "@/lib/google-calendar"
 import { TALENT_URL, notifyCandidate, notifyClient, notifyHr, type Ctx } from "@/lib/comms"
+import { sendInterviewWhatsApp } from "@/lib/interview-whatsapp"
 import { candidateCancelledEmail, candidateConfirmedEmail, candidateTimesEmail, clientConfirmedEmail, clientNeedsTimesEmail, clientSuggestedEmail } from "@/lib/interview-emails"
 
 const one = (v: any) => (Array.isArray(v) ? v[0] : v)
@@ -94,6 +95,8 @@ export async function sendCandidateTimes(iv: Iv, opts: { reason?: "new" | "resch
     otherHref: link("?a=other"), noHref: link("?a=no"), reason: opts.reason || "new",
   })
   const r = await notifyCandidate({ ...iv.ctx, about: `times_${opts.reason || "new"}` }, iv.candidateEmail, email)
+  // WhatsApp too (in-chat time picker). Reminders/retries reuse the same Flow token generation.
+  await sendInterviewWhatsApp(opts.reason === "reminder" ? "pick_reminder" : opts.reason === "reschedule" || opts.reason === "client_no_show" ? "new_times" : "pick", iv, { slots, force: opts.reason === "retry" })
   await supabaseAdmin.from("client_interviews").update({
     ...(opts.reason === "reminder" ? { candidate_reminders: (iv.r.candidate_reminders || 0) + 1 } : { candidate_notified_at: new Date().toISOString(), candidate_reminders: 0, candidate_response: null, candidate_responded_at: null, escalated_at: null }),
     candidate_email: iv.candidateEmail,
@@ -122,6 +125,7 @@ export async function onConfirmed(iv: Iv, by: "candidate" | "client" | "hr", hrE
     candidate = await notifyCandidate({ ...iv.ctx, about: "confirmed" }, iv.candidateEmail, candidateConfirmedEmail({
       first: iv.first, clientName: iv.clientName, jobTitle: iv.jobTitle, rn: iv.rn, when, how: how(iv), interviewer: iv.r.interviewer_name || null, where, meetLink, inviteSent: invite.state === "sent",
     }), ics)
+    await sendInterviewWhatsApp("confirmed", fresh)
   }
   await notifyHr({ ...iv.ctx, about: "confirmed" }, {
     recruiterEmail: iv.recruiterEmail,
@@ -201,6 +205,7 @@ export async function handleFlowEvent(id: string, event: FlowEvent, opts: { hrEm
       await syncInterviewInvite(id)
       if (auto && wasBooked) {
         await notifyCandidate({ ...iv.ctx, about: event }, iv.candidateEmail, candidateCancelledEmail({ first: iv.first, clientName: iv.clientName, jobTitle: iv.jobTitle, rn: iv.rn, when: iv.r.chosen_slot?.start ? fmtIst(iv.r.chosen_slot.start) : null }))
+        await sendInterviewWhatsApp("cancelled", iv)
       }
       await notifyHr({ ...iv.ctx, about: event }, { recruiterEmail: iv.recruiterEmail, subject: `${iv.clientName} cancelled ${iv.name}'s interview`, lines: [`${iv.clientName} moved ${iv.name} out of interviews (${iv.jobTitle}); the interview is cancelled${wasBooked && auto ? " and the candidate was told" : ""}.`] })
       return { ok: true }
