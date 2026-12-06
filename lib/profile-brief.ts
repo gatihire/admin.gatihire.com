@@ -15,7 +15,7 @@ export type ProfileBrief = {
   text: string
   /** Up to 3 reasons to consider them. */
   highlights: string[]
-  /** Up to 2 things to check in the interview. */
+  /** Up to 2 neutral topics to ask about in the interview (never phrased as weaknesses). */
   watch: string[]
   /** "cv" when there was no screening call (the summary says so). */
   basis: "call" | "cv"
@@ -25,6 +25,8 @@ export type ProfileBrief = {
 const MODEL = process.env.GEMINI_BRIEF_MODEL || process.env.GEMINI_MODEL || "gemini-3.1-flash-lite-preview"
 const CONTACT = /(\+?\d[\d\s-]{8,}\d)|([^\s@]+@[^\s@]+\.[^\s@]+)|(https?:\/\/\S+)/
 const SENSITIVE = /\b(religio|caste|married|marital|pregnan|age \d|years old|gender|disab|health|diabet)/i
+/** Client-facing tone: a summary that reads like a rejection is thrown away (and retried later). */
+const NEGATIVE = /\b(retention risk|overqualified|not a (good )?fit|weak|poor|lacks?|lacking|unsuitable|red flag)\b/i
 
 const clean = (s: unknown, max: number) => String(s ?? "").replace(/\s+/g, " ").replace(/^[-•*\s]+/, "").trim().slice(0, max)
 
@@ -37,7 +39,7 @@ export function validateBrief(raw: any, basis: "call" | "cv", now = new Date()):
   const highlights = list(raw.highlights, 3)
   const watch = list(raw.watch ?? raw.watch_outs, 2)
   const all = [text, ...highlights, ...watch].join(" ")
-  if (CONTACT.test(all) || SENSITIVE.test(all)) return null
+  if (CONTACT.test(all) || SENSITIVE.test(all) || NEGATIVE.test(all)) return null
   return { text, highlights, watch, basis, generated_at: now.toISOString() }
 }
 
@@ -72,7 +74,8 @@ ${facts}
 Write JSON: {"text": string, "highlights": string[], "watch": string[]}
 - text: 2 or 3 plain sentences, max 60 words. Sentence 1: who they are (current role, experience). Sentence 2: how they fit this role. ${basis === "cv" ? 'Make clear this is based on their CV, e.g. "Based on the CV, …".' : ""}
 - highlights: up to 3 short reasons to consider them (max 12 words each).
-- watch: up to 2 things to check in the interview (max 12 words each). Empty if none.
+- watch: up to 2 neutral topics the hiring manager could ask about in the interview (max 10 words each), phrased as topics, e.g. "Experience with packers and movers clients". Never phrase them as weaknesses, risks or gaps (no "lacks", "risk", "weak", "overqualified", "no experience"). Empty if none.
+- The text must never sound like a rejection: GatiHire recommends this candidate. Describe fit positively and factually; if something is unconfirmed, say it can be discussed in the interview.
 - Plain, neutral, professional English. No hype words (excellent, perfect, rockstar). No em dashes.
 - Never mention phone numbers, emails, links, age, gender, religion, caste, marital status or health.
 - Refer to the candidate by role ("They"), not by name.`

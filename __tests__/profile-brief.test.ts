@@ -23,3 +23,9 @@ test("caps list lengths", () => {
   assert.equal(b.highlights.length, 3)
   assert.equal(b.watch.length, 2)
 })
+
+test("rejects rejection-sounding wording for the client", () => {
+  assert.equal(validateBrief({ ...ok, watch: ["Potential retention risk as overqualified"] }, "call"), null)
+  assert.equal(validateBrief({ ...ok, text: ok.text + " They lack B2C experience." }, "call"), null)
+  assert.ok(validateBrief({ ...ok, watch: ["Experience with packers and movers clients"] }, "call"))
+})
