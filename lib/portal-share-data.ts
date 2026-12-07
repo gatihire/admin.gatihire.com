@@ -99,12 +99,19 @@ export async function shareRowForJob(jobId: string, shareCandidateId: string) {
   return { row: data as any, clientId: String(share.client_id || ""), shareId: String(share.id) }
 }
 
-export async function portalContacts(clientId: string) {
+/**
+ * Client contacts with portal access. Pass a topic for optional emails
+ * (new candidates, reminders): contacts who switched it off in the employer
+ * portal are left out. Interview emails omit the topic and always go.
+ */
+export async function portalContacts(clientId: string, topic?: "new_candidates" | "reminders") {
   const { data } = await supabaseAdmin
     .from("client_contacts")
-    .select("id, name, email")
+    .select("id, name, email, notify_prefs")
     .eq("client_id", clientId)
     .eq("portal_access", true)
     .is("revoked_at", null)
-  return (data || []) as Array<{ id: string; name: string; email: string }>
+  return ((data || []) as any[])
+    .filter((c) => !topic || c.notify_prefs?.[topic] !== false)
+    .map((c) => ({ id: c.id, name: c.name, email: c.email })) as Array<{ id: string; name: string; email: string }>
 }

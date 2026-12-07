@@ -48,7 +48,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { data: job } = await supabaseAdmin.from("jobs").select("title").eq("id", id).maybeSingle()
   const results: Array<{ name: string; email: string; ok: boolean; reason: string | null }> = []
   if (body?.email !== false) {
-    for (const c of await portalContacts(clientId)) {
+    for (const c of await portalContacts(clientId, "new_candidates")) {
       try {
         await sendHtmlEmail({
           to: c.email,

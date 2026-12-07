@@ -63,8 +63,8 @@ export async function GET(request: NextRequest) {
       .order("created_at", { ascending: false })
     const nth = reminderDue(role.oldest, sent?.length || 0, sent?.[0]?.created_at ?? null, now)
     if (!nth) continue
-    const contacts = await portalContacts(role.clientId)
-    if (!contacts.length) { out.push({ ...role, nth, skipped: "no portal contact" }); continue }
+    const contacts = await portalContacts(role.clientId, "reminders")
+    if (!contacts.length) { out.push({ ...role, nth, skipped: "no portal contact (or reminders off)" }); continue }
     if (dry) { out.push({ ...role, nth, to: contacts.length }); continue }
 
     const results: Array<{ email: string; ok: boolean; reason: string | null }> = []
