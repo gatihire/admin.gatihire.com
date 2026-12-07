@@ -21,6 +21,7 @@ export type UpdateKind =
   | "candidate_no_response"    // candidate hasn't picked a time (24 h) or couldn't be emailed
   | "role_request"             // client asked for a new role (draft job waiting for HR)
   | "whatsapp_failed"          // an interview WhatsApp didn't reach the candidate
+  | "role_state"               // client paused / filled a role (or changed headcount)
 
 export interface UpdateItem {
   key: string
@@ -116,6 +117,7 @@ const EVENT_TEXT: Record<string, (m: any) => string> = {
   team_member_added: (m) => `added ${m?.name || "a colleague"} (${m?.email || ""}) to the portal`,
   team_member_removed: (m) => `removed ${m?.name || "a colleague"} from the portal`,
   phone_copied: () => "copied the phone number of",
+  role_state_changed: (m) => `set ${m?.title || "a role"} to ${String(m?.label || m?.state || "").toLowerCase()}`,
   email_copied: () => "copied the email of",
 }
 
@@ -310,6 +312,15 @@ export async function loadClientUpdates(now = Date.now()) {
         candidate: null, shareCandidateId: null, interviewId: null, eventId: e.id, shareId: null, at: e.created_at,
         title: `${clientName} requested a new role: ${m.title || "role"}${m.city ? ` (${m.city})` : ""}`,
         detail: [`${who} asked for ${m.openings > 1 ? `${m.openings} people` : "one hire"}${m.urgent ? ", urgent" : ""}.`, "It's a draft job (not public). Complete the JD, assign a recruiter and publish."].join(" "),
+      })
+    }
+    if (e.type === "role_state_changed" && !e.seen_at && e.meta?.state && e.meta.state !== "active") {
+      const m = e.meta
+      needs.push({
+        key: `ev:${e.id}`, kind: "role_state", tone: "action", clientId: e.client_id, clientName, jobId: m.jobId || null, jobTitle: String(m.title || "Role").trim(), recruiterEmail: null,
+        candidate: null, shareCandidateId: null, interviewId: null, eventId: e.id, shareId: null, at: e.created_at,
+        title: `${clientName} ${m.state === "filled" ? "filled" : "paused"} ${String(m.title || "a role").trim()}`,
+        detail: `${who}: “${m.label}”. ${m.state === "filled" ? "Close the job or ask if they need more people." : "Pause sourcing and outreach for this role until they resume."}`,
       })
     }
     const failedWa = (e.type === "candidate_whatsapp_failed" || (e.type === "candidate_whatsapp_sent" && e.meta?.delivery === "failed")) && !e.seen_at

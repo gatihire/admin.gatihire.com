@@ -26,7 +26,7 @@ const istToday = (plus = 0) => new Date(Date.now() + 330 * 60_000 + plus * 86400
 const KIND_ICON: Record<string, any> = {
   interview_request: CalendarClock, reschedule_request: CalendarClock, offer_times: CalendarClock,
   candidate_no_show: UserX, client_no_show: UserX, interview_cancelled: AlertTriangle,
-  feedback_overdue: AlertTriangle, offer_response: CheckCircle2, email_failed: Mail, review_overdue: AlertTriangle, invite_failed: Video, candidate_not_interested: UserX, candidate_no_response: AlertTriangle, role_request: Briefcase, whatsapp_failed: MessageCircle,
+  feedback_overdue: AlertTriangle, offer_response: CheckCircle2, email_failed: Mail, review_overdue: AlertTriangle, invite_failed: Video, candidate_not_interested: UserX, candidate_no_response: AlertTriangle, role_request: Briefcase, whatsapp_failed: MessageCircle, role_state: Briefcase,
 }
 
 function candidateMessage(i: UpdateItem): string {
@@ -218,6 +218,12 @@ function Row({ item, onDone, meetOn }: { item: UpdateItem; onDone: (key: string,
       ) : null}
       {item.kind === "offer_response" && item.eventId ? (
         <div className="mt-3"><Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post("/api/client-updates/seen", { ids: [item.eventId] }, "Marked done")}>Done</Button></div>
+      ) : null}
+      {item.kind === "role_state" && item.eventId ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {item.jobId ? <Link className="inline-flex h-8 items-center rounded-md border px-3 text-xs" href={`/jobs/${item.jobId}`}>Open job</Link> : null}
+          <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post("/api/client-updates/seen", { ids: [item.eventId] }, "Marked done")}>Done</Button>
+        </div>
       ) : null}
       {item.kind === "role_request" && item.eventId ? (
         <div className="mt-3 flex flex-wrap gap-2">
