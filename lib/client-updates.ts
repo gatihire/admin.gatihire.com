@@ -117,6 +117,8 @@ const EVENT_TEXT: Record<string, (m: any) => string> = {
   team_member_added: (m) => `added ${m?.name || "a colleague"} (${m?.email || ""}) to the portal`,
   team_member_removed: (m) => `removed ${m?.name || "a colleague"} from the portal`,
   phone_copied: () => "copied the phone number of",
+  note_added: (m) => `left a note${m?.body ? ` (“${String(m.body).slice(0, 120)}”)` : ""} on`,
+  scorecard_added: (m) => `rated the interview ${m?.rating ? `${m.rating}/5` : ""}${m?.body ? ` (“${String(m.body).slice(0, 120)}”)` : ""} for`,
   role_state_changed: (m) => `set ${m?.title || "a role"} to ${String(m?.label || m?.state || "").toLowerCase()}`,
   email_copied: () => "copied the email of",
 }
