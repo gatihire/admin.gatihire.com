@@ -8,7 +8,8 @@ import { CheckCircle2, XCircle, AlertTriangle, Loader2, Copy, RotateCw, Plus, Ma
 import { useToast } from "@/hooks/use-toast"
 
 type Contact = { id: string; name: string; email: string; whatsapp: string | null; designation: string | null; portal_access: boolean; is_primary: boolean }
-type Proof = { cv: boolean; whatsapp: boolean; call: boolean; needsNote: boolean }
+type Missing = { key: string; label: string; placeholder: string }
+type Proof = { cv: boolean; whatsapp: boolean; call: boolean; needsNote: boolean; missing?: Missing[] }
 type Cand = { applicationId: string; candidateId: string; name: string; role: string | null; status: string; blocked: string | null; proof: Proof | null }
 type Prep = { job: { id: string; title: string }; client: { id: string; name: string } | null; contacts: Contact[]; candidates: Cand[]; preview: { subject: string; html: string } }
 type Result = { contactId: string; name: string; email: string; ok: boolean; reason: string | null; at: string; signInLink: string | null }
@@ -31,6 +32,40 @@ function ProofChips({ p }: { p: Proof }) {
     <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${ok ? "bg-emerald-50 text-emerald-700" : "bg-zinc-100 text-zinc-400 line-through"}`}>{label}</span>
   )
   return <div className="flex gap-1">{chip(p.cv, "CV match")}{chip(p.whatsapp, "WhatsApp answers")}{chip(p.call, "AI call")}</div>
+}
+
+/** Details the client always needs, missing on this candidate: fill them here before sharing. */
+function MissingFacts({ jobId, candidateId, missing, onSaved }: { jobId: string; candidateId: string; missing: Missing[]; onSaved: (keys: string[]) => void }) {
+  const [vals, setVals] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const filled = Object.values(vals).some((v) => v.trim())
+  const save = async () => {
+    setBusy(true); setErr(null)
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/client-share/facts`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ candidateId, values: vals }) })
+      const j = await res.json().catch(() => ({}))
+      if (!res.ok) { setErr(j.error || "Couldn't save."); return }
+      onSaved(j.saved || []); setVals({})
+    } catch { setErr("Couldn't save. Check your connection.") } finally { setBusy(false) }
+  }
+  return (
+    <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2.5 dark:border-amber-700 dark:bg-amber-950/30">
+      <p className="flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5" />Missing for the client: {missing.map((m) => m.label.replace(" (years)", "")).join(", ")}</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        {missing.map((m) => (
+          <label key={m.key} className="text-[11px] text-zinc-600 dark:text-zinc-400">{m.label}
+            <Input className="mt-0.5 h-8 bg-white text-sm dark:bg-zinc-900" value={vals[m.key] || ""} maxLength={80} placeholder={m.placeholder} onChange={(e) => setVals((v) => ({ ...v, [m.key]: e.target.value }))} />
+          </label>
+        ))}
+      </div>
+      <div className="mt-2 flex items-center gap-2">
+        <Button size="sm" variant="outline" className="h-7 bg-white text-xs" disabled={!filled || busy} onClick={save}>{busy ? "Saving…" : "Save to profile"}</Button>
+        <span className="text-[11px] text-amber-800/80 dark:text-amber-300/80">Ask the candidate if you don&apos;t know. The client sees these on the profile.</span>
+      </div>
+      {err ? <p className="mt-1 text-xs text-red-600">{err}</p> : null}
+    </div>
+  )
 }
 
 function AddContact({ clientId, onAdded }: { clientId: string; onAdded: (c: Contact) => void }) {
@@ -76,6 +111,7 @@ export function ShareWithClientDialog({ open, onOpenChange, jobId, applicationId
   const [sendErr, setSendErr] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [showPreview, setShowPreview] = useState(false)
+  const [ackMissing, setAckMissing] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -95,6 +131,9 @@ export function ShareWithClientDialog({ open, onOpenChange, jobId, applicationId
   const shareable = prep?.candidates.filter((c) => !c.blocked) || []
   const blocked = prep?.candidates.filter((c) => c.blocked) || []
   const needNote = shareable.filter((c) => c.proof?.needsNote && !(notes[c.candidateId] || "").trim())
+  const incomplete = shareable.filter((c) => (c.proof?.missing || []).length)
+  const markSaved = (candidateId: string, keys: string[]) =>
+    setPrep((p) => p && { ...p, candidates: p.candidates.map((c) => c.candidateId === candidateId && c.proof ? { ...c, proof: { ...c.proof, missing: (c.proof.missing || []).filter((m) => !keys.includes(m.key)) } } : c) })
   const contacts = prep?.contacts || []
   const usable = contacts.filter((c) => c.portal_access)
 
@@ -106,8 +145,9 @@ export function ShareWithClientDialog({ open, onOpenChange, jobId, applicationId
     if (!picked.size) return "Pick who should get the email (step 1)."
     if (!shareable.length) return "None of the selected candidates can be shared (see step 2)."
     if (needNote.length) return `Write a one-line note for ${needNote.map((c) => c.name.split(" ")[0]).join(", ")} (step 2).`
+    if (incomplete.length && !ackMissing) return `Fill the missing details for ${incomplete.map((c) => c.name.split(" ")[0]).join(", ")}, or confirm sharing without them (step 2).`
     return null
-  }, [prep, usable.length, picked.size, shareable.length, needNote])
+  }, [prep, usable.length, picked.size, shareable.length, needNote, incomplete, ackMissing])
 
   const send = async (retry?: { shareId: string; contactIds: string[] }) => {
     setSending(true); setSendErr(null)
@@ -248,10 +288,17 @@ export function ShareWithClientDialog({ open, onOpenChange, jobId, applicationId
                         onChange={(e) => setNotes((n) => ({ ...n, [c.candidateId]: e.target.value }))}
                       />
                       {empty ? <p className="mt-1 text-xs text-red-600">No CV match, WhatsApp answers or AI call to show — the client needs your reason.</p> : null}
+                      {c.proof?.missing?.length ? <MissingFacts jobId={jobId} candidateId={c.candidateId} missing={c.proof.missing} onSaved={(keys) => markSaved(c.candidateId, keys)} /> : null}
                     </li>
                   )
                 })}
               </ul>
+              {incomplete.length ? (
+                <label className="mt-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50/60 p-2.5 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200">
+                  <input type="checkbox" className="mt-0.5" checked={ackMissing} onChange={(e) => setAckMissing(e.target.checked)} />
+                  <span>{incomplete.length === 1 ? "1 candidate is" : `${incomplete.length} candidates are`} missing details the client expects. Share anyway: the profile will show these as &quot;Not shared&quot;.</span>
+                </label>
+              ) : null}
               {blocked.length ? (
                 <div className="mt-3 rounded-lg bg-zinc-50 p-2.5 text-xs text-zinc-600 dark:bg-zinc-800">
                   <p className="mb-1 font-medium">Won&apos;t be shared:</p>

@@ -18,13 +18,38 @@ export interface Proof {
   call: boolean
   /** None of the three: HR must write a one-line note before sharing. */
   needsNote: boolean
+  /** Details every client expects that this candidate's profile lacks (flagged in the Share window). */
+  missing: MissingFact[]
+}
+
+/** What a client always needs to decide on a candidate (7 Dec). key = candidates column. */
+export const REQUIRED_FACTS = [
+  { key: "current_ctc", label: "Current salary", placeholder: "e.g. 6.5 LPA" },
+  { key: "expected_ctc", label: "Expected salary", placeholder: "e.g. 8 LPA" },
+  { key: "notice_period", label: "Notice period", placeholder: "e.g. 30 days / Immediate" },
+  { key: "location", label: "Current location", placeholder: "e.g. Gurugram" },
+  { key: "total_experience_years", label: "Total experience (years)", placeholder: "e.g. 5" },
+] as const
+export type MissingFact = { key: (typeof REQUIRED_FACTS)[number]["key"]; label: string; placeholder: string }
+
+export function missingFacts(card: ClientCard | null | undefined): MissingFact[] {
+  if (!card) return REQUIRED_FACTS.map((f) => ({ ...f }))
+  const has = (label: string) => (card.facts || []).some((f) => f.label === label && String(f.value || "").trim())
+  const present: Record<MissingFact["key"], boolean> = {
+    current_ctc: has("Current CTC"),
+    expected_ctc: has("Expected CTC"),
+    notice_period: has("Notice period"),
+    location: !!String(card.headline?.location || "").trim(),
+    total_experience_years: (card.headline?.experience_years ?? 0) > 0,
+  }
+  return REQUIRED_FACTS.filter((f) => !present[f.key]).map((f) => ({ ...f }))
 }
 
 export function proofOf(card: ClientCard | null | undefined): Proof {
   const cv = !!card && typeof card.resume_fit?.score === "number"
   const whatsapp = !!card && card.facts.some((f) => f.source === "whatsapp")
   const call = !!card && !!card.call?.available && !!card.call.verdict
-  return { cv, whatsapp, call, needsNote: !cv && !whatsapp && !call }
+  return { cv, whatsapp, call, needsNote: !cv && !whatsapp && !call, missing: missingFacts(card) }
 }
 
 // ── email ───────────────────────────────────────────────────────────────────
