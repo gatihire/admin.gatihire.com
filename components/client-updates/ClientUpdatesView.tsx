@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useToast } from "@/hooks/use-toast"
-import { CheckCircle2, Copy, Loader2, RefreshCw, CalendarClock, AlertTriangle, Mail, UserX, Video } from "lucide-react"
+import { CheckCircle2, Copy, Loader2, RefreshCw, CalendarClock, AlertTriangle, Mail, UserX, Video, Briefcase, MessageCircle } from "lucide-react"
 import type { ActivityRow, UpdateItem } from "@/lib/client-updates"
 
 type Data = { needs: UpdateItem[]; upcoming: UpdateItem[]; inflight?: UpdateItem[]; activity: ActivityRow[]; counts: { needsAction: number; upcoming: number; unseen: number }; me: string | null; meet?: { on: boolean; organizer: string | null } }
@@ -26,7 +26,7 @@ const istToday = (plus = 0) => new Date(Date.now() + 330 * 60_000 + plus * 86400
 const KIND_ICON: Record<string, any> = {
   interview_request: CalendarClock, reschedule_request: CalendarClock, offer_times: CalendarClock,
   candidate_no_show: UserX, client_no_show: UserX, interview_cancelled: AlertTriangle,
-  feedback_overdue: AlertTriangle, offer_response: CheckCircle2, email_failed: Mail, review_overdue: AlertTriangle, invite_failed: Video, candidate_not_interested: UserX, candidate_no_response: AlertTriangle,
+  feedback_overdue: AlertTriangle, offer_response: CheckCircle2, email_failed: Mail, review_overdue: AlertTriangle, invite_failed: Video, candidate_not_interested: UserX, candidate_no_response: AlertTriangle, role_request: Briefcase, whatsapp_failed: MessageCircle,
 }
 
 function candidateMessage(i: UpdateItem): string {
@@ -219,6 +219,15 @@ function Row({ item, onDone, meetOn }: { item: UpdateItem; onDone: (key: string,
       {item.kind === "offer_response" && item.eventId ? (
         <div className="mt-3"><Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post("/api/client-updates/seen", { ids: [item.eventId] }, "Marked done")}>Done</Button></div>
       ) : null}
+      {item.kind === "role_request" && item.eventId ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {item.jobId ? <Link className="inline-flex h-8 items-center rounded-md bg-emerald-700 px-3 text-xs font-medium text-white hover:bg-emerald-800" href={`/jobs/${item.jobId}`}>Open draft job</Link> : null}
+          <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post("/api/client-updates/seen", { ids: [item.eventId] }, "Marked done")}>Done</Button>
+        </div>
+      ) : null}
+      {item.kind === "whatsapp_failed" && item.eventId ? (
+        <div className="mt-3"><Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => post("/api/client-updates/seen", { ids: [item.eventId] }, "Marked done")}>Done</Button></div>
+      ) : null}
       {err ? <p className="mt-2 text-sm text-rose-600">{err}</p> : null}
     </li>
   )
@@ -263,6 +272,7 @@ export function ClientUpdatesView() {
   const [mine, setMine] = useState(false)
   const [client, setClient] = useState("all")
   const [done, setDone] = useState<Record<string, string>>({})
+  const [sel, setSel] = useState(0)
   const { toast } = useToast()
 
   const load = useCallback(async () => {
@@ -284,6 +294,18 @@ export function ClientUpdatesView() {
   const inflight = (data?.inflight || []).filter(keep)
   const activity = (data?.activity || []).filter((a) => client === "all" || a.clientName === client)
 
+  // J/K moves through the queue (not while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (tab !== "needs" || (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT"))) return
+      if (e.key === "j") setSel((x) => Math.min(x + 1, Math.max(0, needs.length - 1)))
+      if (e.key === "k") setSel((x) => Math.max(0, x - 1))
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [tab, needs.length])
+
   const markAllSeen = async () => {
     const r = await fetch("/api/client-updates/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all: true }) })
     toast({ title: r.ok ? "All activity marked as seen" : "Couldn't mark as seen", variant: r.ok ? undefined : "destructive" })
@@ -291,11 +313,11 @@ export function ClientUpdatesView() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
+    <div className="mx-auto w-full max-w-7xl">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Client updates</h1>
-          <p className="text-sm text-muted-foreground">Everything clients do in employer.gatihire.com — interview requests, feedback, offers — and what you need to do next.</p>
+          <h1 className="text-2xl font-bold tracking-tight">Client desk</h1>
+          <p className="text-sm text-muted-foreground">What clients and candidates did, and what needs you next.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select className="h-9 rounded-md border bg-white px-2 text-sm dark:bg-zinc-900" value={client} onChange={(e) => setClient(e.target.value)} aria-label="Client">
@@ -311,7 +333,7 @@ export function ClientUpdatesView() {
       </div>
 
       <div className="mb-4 flex gap-1 border-b">
-        {([["needs", `Needs action`, needs.filter((n) => !done[n.key]).length], ["interviews", "Interviews", inflight.length], ["upcoming", "Upcoming", upcoming.length], ["activity", "All activity", data?.counts.unseen || 0]] as [Tab, string, number][]).map(([id, label, n]) => (
+        {([["needs", `My actions`, needs.filter((n) => !done[n.key]).length], ["interviews", "Scheduling", inflight.length], ["upcoming", "Upcoming", upcoming.length], ["activity", "Activity", data?.counts.unseen || 0]] as [Tab, string, number][]).map(([id, label, n]) => (
           <button key={id} onClick={() => setTab(id)} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === id ? "border-zinc-900 font-semibold text-zinc-900 dark:border-white dark:text-white" : "border-transparent text-zinc-500"}`}>
             {label} <span className={`ml-1 rounded px-1.5 text-xs ${id === "needs" && n ? "bg-amber-100 text-amber-800" : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800"}`}>{n}</span>
           </button>
@@ -323,11 +345,41 @@ export function ClientUpdatesView() {
 
       {data && tab === "needs" ? (
         needs.length ? (
-          <ul className="space-y-3">
-            {needs.map((n) => done[n.key] ? (
-              <li key={n.key} className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:bg-emerald-950/30"><CheckCircle2 className="h-4 w-4" /><span><b>{n.title}</b> — {done[n.key]}</span></li>
-            ) : <Row key={n.key} item={n} meetOn={!!data.meet?.on} onDone={(k, t) => setDone((d) => ({ ...d, [k]: t }))} />)}
-          </ul>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+            <ul className="max-h-[calc(100vh-240px)] overflow-y-auto rounded-xl border bg-white dark:bg-zinc-900" role="listbox" aria-label="Queue">
+              {needs.map((n, i) => (
+                <li key={n.key} role="option" aria-selected={sel === i}>
+                  <button onClick={() => setSel(i)} className={`flex w-full items-start gap-3 border-b px-4 py-3 text-left last:border-b-0 ${sel === i ? "bg-sky-50 dark:bg-sky-950/30" : "hover:bg-zinc-50 dark:hover:bg-zinc-800/50"}`}>
+                    <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${done[n.key] ? "bg-emerald-500" : n.tone === "urgent" ? "bg-rose-500" : n.tone === "action" ? "bg-amber-500" : "bg-zinc-300"}`} aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      <span className={`block text-sm font-medium ${done[n.key] ? "text-zinc-400 line-through" : "text-zinc-900 dark:text-zinc-100"}`}>{n.title}</span>
+                      <span className="block truncate text-xs text-zinc-500">{n.clientName} · {n.jobTitle} · {ago(n.at)}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="min-w-0">
+              {(() => {
+                const n = needs[Math.min(sel, needs.length - 1)]
+                if (!n) return null
+                const tl = n.interviewId ? (data.inflight || []).find((x) => x.interviewId === n.interviewId)?.timeline || [] : []
+                return (
+                  <div className="space-y-3">
+                    {done[n.key] ? <p className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:bg-emerald-950/30"><CheckCircle2 className="h-4 w-4" /><span><b>{n.title}</b> · {done[n.key]}</span></p>
+                      : <ul><Row key={n.key} item={n} meetOn={!!data.meet?.on} onDone={(k, t) => { setDone((d) => ({ ...d, [k]: t })); setSel((x) => Math.min(x + 1, needs.length - 1)) }} /></ul>}
+                    {tl.length ? (
+                      <div className="rounded-xl border bg-white p-4 dark:bg-zinc-900">
+                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Timeline</p>
+                        <ol className="space-y-1 border-l pl-4 text-sm">{tl.map((t, i) => <li key={i} className="text-zinc-600 dark:text-zinc-400"><span className="mr-2 text-xs text-zinc-400">{fmt(t.at)}</span>{t.text}</li>)}</ol>
+                      </div>
+                    ) : null}
+                    <p className="text-xs text-zinc-400">J / K to move through the queue</p>
+                  </div>
+                )
+              })()}
+            </div>
+          </div>
         ) : <p className="rounded-xl border border-dashed p-10 text-center text-sm text-zinc-500">Nothing needs you right now. New client actions appear here and in Today.</p>
       ) : null}
 

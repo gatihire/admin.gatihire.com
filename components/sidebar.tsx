@@ -15,7 +15,7 @@ interface SidebarProps {
 
 const navItems = [
   { href: "/today", name: "Today", icon: Inbox, anyOf: ["dispatch.view", "applications.view"] },
-  { href: "/client-updates", name: "Client updates", icon: Handshake, anyOf: ["applications.view", "applications.manage"], badgeKey: "clientUpdates" },
+  { href: "/client-updates", name: "Client desk", icon: Handshake, anyOf: ["applications.view", "applications.manage"], badgeKey: "clientUpdates" },
   { href: "/whatsapp", name: "WhatsApp", icon: MessageCircle, anyOf: ["applications.view"], badgeKey: "whatsapp" },
   { href: "/upload", name: "Upload", icon: FileText, anyOf: ["candidates.edit"] },
   { href: "/jobs", name: "Jobs", icon: Briefcase, anyOf: ["jobs.view", "jobs.post", "jobs.edit"] },

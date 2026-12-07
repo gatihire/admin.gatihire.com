@@ -19,6 +19,8 @@ export type UpdateKind =
   | "invite_failed"       // Google Meet / calendar invite didn't go out (or didn't cancel)
   | "candidate_not_interested" // candidate clicked "no longer interested" — call them
   | "candidate_no_response"    // candidate hasn't picked a time (24 h) or couldn't be emailed
+  | "role_request"             // client asked for a new role (draft job waiting for HR)
+  | "whatsapp_failed"          // an interview WhatsApp didn't reach the candidate
 
 export interface UpdateItem {
   key: string
@@ -106,6 +108,15 @@ const EVENT_TEXT: Record<string, (m: any) => string> = {
   interview_invite_sent: () => "— Meet invite sent (retry) for",
   candidate_email_sent: (m) => `— candidate emailed the interview details (${m?.email || ""}):`,
   candidate_email_failed: (m) => `— candidate email failed (${m?.reason || ""}):`,
+  candidate_whatsapp_sent: (m) => `— WhatsApp to candidate (${String(m?.about || "").replace(/_/g, " ")}${m?.delivery ? `, ${m.delivery}` : ""}):`,
+  candidate_whatsapp_failed: (m) => `— WhatsApp to candidate failed (${m?.reason || ""}):`,
+  candidate_whatsapp_reply: (m) => `— candidate replied on WhatsApp (${String(m?.answer || "").replace(/_/g, " ")}):`,
+  interview_slot_clash: () => "— time clash, remaining times re-sent to",
+  role_requested: (m) => `requested a new role: ${m?.title || ""}${m?.city ? ` (${m.city})` : ""}`,
+  team_member_added: (m) => `added ${m?.name || "a colleague"} (${m?.email || ""}) to the portal`,
+  team_member_removed: (m) => `removed ${m?.name || "a colleague"} from the portal`,
+  phone_copied: () => "copied the phone number of",
+  email_copied: () => "copied the email of",
 }
 
 /** Where an interview stands, for the Interviews tab. */
@@ -150,6 +161,10 @@ const TIMELINE_TEXT = (e: any) => {
     interview_hr_takeover: "HR took over (automatic messages paused)",
     interview_hr_handback: "HR handed back to automatic scheduling",
     interview_feedback: `Client feedback: ${String(m.outcome || "").replace(/_/g, " ")}`,
+    candidate_whatsapp_sent: `WhatsApp to candidate (${String(m.about || "").replace(/_/g, " ")})${m.delivery ? ` · ${m.delivery}` : ""}${m.error ? ` · ${m.error}` : ""}`,
+    candidate_whatsapp_failed: `WhatsApp to candidate FAILED: ${m.reason || ""}`,
+    candidate_whatsapp_reply: `Candidate replied on WhatsApp: ${String(m.answer || "").replace(/_/g, " ")}`,
+    interview_slot_clash: `Time clash: picked time was taken, ${m.left || 0} open time(s) re-sent`,
   }
   return `${T[e.type] || String(e.type).replace(/[_:]/g, " ")}${who && !T[e.type]?.includes(who) && e.type.startsWith("interview_") ? ` · ${who}` : ""}`
 }
@@ -288,6 +303,25 @@ export async function loadClientUpdates(now = Date.now()) {
     const who = one(e.client_contacts)?.name || (String(e.type).startsWith("email_") || e.type === "reminder_sent" ? clientName : e.actor_email || clientName)
     const verb = EVENT_TEXT[e.type]?.(e.meta) || String(e.type).replace(/[_:]/g, " ")
     activity.push({ id: e.id, at: e.created_at, clientName, who, text: `${verb}${sc?.name ? ` ${sc.name}` : ""}`, jobId: share?.job_id || null, jobTitle: job?.title ? String(job.title).trim() : null, seen: !!e.seen_at })
+    if (e.type === "role_requested" && !e.seen_at) {
+      const m = e.meta || {}
+      needs.push({
+        key: `ev:${e.id}`, kind: "role_request", tone: m.urgent ? "urgent" : "action", clientId: e.client_id, clientName, jobId: m.jobId || null, jobTitle: String(m.title || "New role"), recruiterEmail: null,
+        candidate: null, shareCandidateId: null, interviewId: null, eventId: e.id, shareId: null, at: e.created_at,
+        title: `${clientName} requested a new role: ${m.title || "role"}${m.city ? ` (${m.city})` : ""}`,
+        detail: [`${who} asked for ${m.openings > 1 ? `${m.openings} people` : "one hire"}${m.urgent ? ", urgent" : ""}.`, "It's a draft job (not public). Complete the JD, assign a recruiter and publish."].join(" "),
+      })
+    }
+    const failedWa = (e.type === "candidate_whatsapp_failed" || (e.type === "candidate_whatsapp_sent" && e.meta?.delivery === "failed")) && !e.seen_at
+    if (failedWa) {
+      const m = e.meta || {}
+      needs.push({
+        key: `ev:${e.id}`, kind: "whatsapp_failed", tone: "action", clientId: e.client_id, clientName, jobId: share?.job_id || null, jobTitle: String(job?.title || "Role").trim(), recruiterEmail: job?.recruiter_email || null,
+        candidate: sc?.name || null, shareCandidateId: sc?.id || null, interviewId: m.interviewId || null, eventId: e.id, shareId: null, at: e.created_at,
+        title: `WhatsApp didn't reach ${sc?.name || "the candidate"} (${String(m.about || "").replace(/_/g, " ")})`,
+        detail: `${m.error || m.reason || "Meta couldn't deliver it."} The email still went out. Call the candidate or check their number.`,
+      })
+    }
     if ((e.type === "offer_accepted" || e.type === "offer_declined") && !e.seen_at) {
       needs.push({
         key: `ev:${e.id}`, kind: "offer_response", tone: e.type === "offer_accepted" ? "action" : "urgent", clientId: e.client_id, clientName, jobId: share?.job_id || null, jobTitle: String(job?.title || "Role").trim(), recruiterEmail: job?.recruiter_email || null,
