@@ -13,7 +13,7 @@
 import { supabaseAdmin } from "@/lib/supabase"
 import { getWhatsAppService } from "@/lib/whatsapp"
 import { resolvePhone, toDial } from "@/lib/phone"
-import { fmtIst } from "@/lib/interview-ics"
+import { fmtRange } from "@/lib/interview-ics"
 import { isAwakeIST } from "@/lib/interview-nudge-rules"
 import type { WaTemplate } from "@/whatsapp/interview-templates"
 import { components, flowData, flowToken, meetCode, nfmFlowToken, parseFlowToken } from "@/lib/interview-whatsapp-rules"
@@ -55,7 +55,7 @@ export async function sendInterviewWhatsApp(kind: WaKind, iv: any, opts: { slots
     const { openSlots } = await import("@/lib/interview-choice")
     const slots = opts.slots || (await openSlots({ id: iv.r.id, client_id: iv.r.client_id, proposed_slots: iv.r.proposed_slots, duration_min: iv.r.duration_min }))
     if ((k === "pick" || k === "pick_reminder" || k === "new_times") && !slots.length) return { sent: false, reason: "no open times" }
-    const when = opts.when || (iv.r.chosen_slot?.start ? `${fmtIst(iv.r.chosen_slot.start)} IST${k === "confirmed_offline" ? ` (${how.toLowerCase()})` : ""}` : undefined)
+    const when = opts.when || (iv.r.chosen_slot?.start ? `${fmtRange(iv.r.chosen_slot.start, iv.r.duration_min)} IST${k === "confirmed_offline" ? ` (${how.toLowerCase()})` : ""}` : undefined)
 
     const c = components(k, {
       first: iv.first, company: iv.clientName, role: iv.jobTitle, when, meetLink: iv.r.meet_link, interviewId: iv.r.id,

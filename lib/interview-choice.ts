@@ -8,7 +8,7 @@
  * invite and HR alerts are identical whichever channel the candidate used.
  */
 import { supabaseAdmin } from "@/lib/supabase"
-import { fmtIst } from "@/lib/interview-ics"
+import { fmtRange } from "@/lib/interview-ics"
 import { handleFlowEvent } from "@/lib/interview-flow"
 
 export type ChoiceResult = { ok: boolean; message: string }
@@ -61,7 +61,7 @@ export async function applyCandidateChoice(interviewId: string, round: number, c
     }).eq("id", r.id).eq("status", "proposed").select("id")
     if (!upd?.length) return { ok: false, message: "This interview just changed. Please check your latest message from us." }
     await handleFlowEvent(r.id, "candidate_picked").catch(() => null)
-    return { ok: true, message: `You're booked for ${fmtIst(slot.start)} IST. The calendar invite with the joining link is on its way to your email.` }
+    return { ok: true, message: `You're booked for ${fmtRange(slot.start, r.duration_min)} IST. The calendar invite with the joining link is on its way to your email.` }
   }
 
   if (choice === "none") {

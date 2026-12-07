@@ -12,7 +12,7 @@
 import { createHash, createHmac } from "crypto"
 import { supabaseAdmin } from "@/lib/supabase"
 import { EMPLOYER_URL, PORTAL_FROM } from "@/lib/portal-share"
-import { buildIcs, fmtIst } from "@/lib/interview-ics"
+import { buildIcs, fmtIst, fmtRange } from "@/lib/interview-ics"
 import { syncInterviewInvite, type InviteOutcome } from "@/lib/interview-invite"
 import { meetConfig } from "@/lib/google-calendar"
 import { TALENT_URL, notifyCandidate, notifyClient, notifyHr, type Ctx } from "@/lib/comms"
@@ -91,7 +91,7 @@ export async function sendCandidateTimes(iv: Iv, opts: { reason?: "new" | "resch
   const email = candidateTimesEmail({
     first: iv.first, clientName: iv.clientName, jobTitle: iv.jobTitle, rn: iv.rn, how: how(iv),
     gatiMeet: iv.r.mode === "video" && iv.r.host !== "own",
-    slots: slots.map((s, i) => ({ href: link(`?s=${i}`), label: fmtIst(s.start) })),
+    slots: slots.map((s, i) => ({ href: link(`?s=${i}`), label: fmtRange(s.start, iv.r.duration_min) })),
     otherHref: link("?a=other"), noHref: link("?a=no"), reason: opts.reason || "new",
   })
   const r = await notifyCandidate({ ...iv.ctx, about: `times_${opts.reason || "new"}` }, iv.candidateEmail, email)
@@ -110,7 +110,7 @@ export async function onConfirmed(iv: Iv, by: "candidate" | "client" | "hr", hrE
   const invite: InviteOutcome = await syncInterviewInvite(iv.r.id, { hrEmail: hrEmail || iv.recruiterEmail })
   const fresh = (await loadIv(iv.r.id)) || iv
   const meetLink = invite.state === "sent" ? invite.meetLink : null
-  const when = fmtIst(start)
+  const when = fmtRange(start, iv.r.duration_min)
   const ics = invite.state === "sent" ? undefined : {
     filename: "interview.ics", contentType: "text/calendar; method=PUBLISH",
     content: buildIcs({ uid: iv.r.id, start, durationMin: iv.r.duration_min || 45, title: `Interview: ${iv.name} (${iv.jobTitle})`, description: `${iv.rn} with ${iv.name} for ${iv.jobTitle}.`, location: fresh.r.location_or_link || null, organizerEmail: PORTAL_FROM().replace(/.*</, "").replace(/>.*/, "") }),
@@ -150,7 +150,7 @@ export async function handleFlowEvent(id: string, event: FlowEvent, opts: { hrEm
       const re = event === "client_new_times"
       const rounds = (iv.r.rounds_of_times || 0) + (re ? 1 : 0)
       if (re) { await supabaseAdmin.from("client_interviews").update({ rounds_of_times: rounds }).eq("id", id); iv.r.rounds_of_times = rounds }
-      const times = (iv.r.proposed_slots || []).map((s: any) => fmtIst(s.start)).join(" · ")
+      const times = (iv.r.proposed_slots || []).map((s: any) => fmtRange(s.start, iv.r.duration_min)).join(" · ")
       let sent = null
       if (auto) sent = await sendCandidateTimes(iv, { reason: re ? (iv.r.reschedule_by === "client" ? "reschedule" : iv.r.reschedule_reason === "client_no_show" ? "client_no_show" : "new") : "new" })
       const failed = auto && sent && !sent.sent?.ok

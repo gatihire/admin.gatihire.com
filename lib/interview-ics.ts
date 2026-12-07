@@ -19,6 +19,12 @@ export function buildIcs(i: { uid: string; start: string; durationMin: number; t
   ].filter(Boolean).join("\r\n") + "\r\n"
 }
 
+/** "Mon, 8 Dec, 11:00 am – 11:45 am" (IST): interview times with their end (7 Dec). */
+export function fmtRange(iso: string, minutes?: number | null) {
+  const end = new Date(Date.parse(iso) + Number(minutes || 45) * 60_000)
+  return `${fmtIst(iso)} – ${end.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}`
+}
+
 export const fmtIst = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })
 
