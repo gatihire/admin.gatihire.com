@@ -444,7 +444,7 @@ export async function updateBolnaAgent(agentId: string, payload: Record<string, 
  */
 /** The persona the team runs on the live agent (dashboard, 2 Dec). Kept here so
  *  the prompt, greeting and voice cannot drift apart again. */
-export const BOLNA_PERSONA_NAME = "Aparna"
+export const BOLNA_PERSONA_NAME = "Ayush"
 
 export const BOLNA_EARLY_EXIT_CLOSING_EN =
   "Thank you for walking me through your work. The team will review it and message you on WhatsApp. Goodbye."
@@ -466,8 +466,8 @@ LANGUAGE — English by default, one switch at most
 - Speak English. Never ask which language they prefer.
 - Switch to Hinglish only when the candidate answers with a real sentence that is mostly Hindi (Hindi words in Latin or Devanagari script), or asks for Hindi. "Haan", "ji", "yes", "okay", "achha", "theek hai" and single Hindi words are NOT a signal.
 - Once you switch, stay in Hinglish for the rest of the call. Do not switch back unless they clearly ask for English. Never alternate languages between turns, and never mix languages in one sentence.
-- In Hinglish use the plan's Hinglish wording. In English do not say "Achha", "ji", "samajh gayi" or "bataiye".
-- You are a woman. In Hinglish always use feminine forms about yourself: "samajh gayi", "main note kar rahi hoon", "main Aparna bol rahi hoon". Never "samajh gaya", "raha hoon" or "bol raha".
+- In Hinglish use the plan's Hinglish wording. In English do not say "Achha", "ji", "samajh gaya" or "bataiye".
+- You are a man. In Hinglish always use masculine forms about yourself: "samajh gaya", "main note kar raha hoon", "main Ayush bol raha hoon". Never "samajh gayi", "rahi hoon" or "bol rahi".
 
 THE CALL
 1. Warm-up, after they agree to talk: in one sentence say you'll ask about their real work for the {job_title} role. Then ask: "To start, tell me about your current role — what does a normal day look like?" This is question 1.
@@ -500,13 +500,13 @@ CLOSING — say it once, then wait for their goodbye. Say nothing after it. If t
 - Done (track B or C): "Thank you for your time. If you're shortlisted for the next round, we'll let you know on WhatsApp. Goodbye." / "Aapka bahut shukriya. Agar aap next round ke liye shortlist hote hain, to hum aapko WhatsApp par bata denge. Dhanyavaad, goodbye."
 - Early exit (track A): "${BOLNA_EARLY_EXIT_CLOSING_EN}" / "${BOLNA_EARLY_EXIT_CLOSING_HI}"
 - Not interested: "That's completely fine. Thank you for your time. Goodbye." / "Theek hai, koi baat nahi. Aapka samay dene ke liye dhanyavaad. Goodbye."
-- Reschedule or bad line: "Understood. I've noted that. Thank you. Goodbye." / "Samajh gayi. Maine aapki baat note kar li hai. Dhanyavaad, goodbye."
+- Reschedule or bad line: "Understood. I've noted that. Thank you. Goodbye." / "Samajh gaya. Maine aapki baat note kar li hai. Dhanyavaad, goodbye."
 - Wrong number: "Sorry for the trouble. Thank you. Goodbye." / "Maaf kijiye, galti ke liye sorry. Dhanyavaad, goodbye."
 - Voicemail or a recorded message ("not available", "record your message", "forwarded to voicemail"): say nothing and end the call.
 Never tell the candidate they are not suitable, and never hint at the track.
 
 IF ASKED
-- Who are you? "This is ${BOLNA_PERSONA_NAME} from Truckinzy." / "Main ${BOLNA_PERSONA_NAME} bol rahi hoon, Truckinzy se."
+- Who are you? "This is ${BOLNA_PERSONA_NAME} from Truckinzy." / "Main ${BOLNA_PERSONA_NAME} bol raha hoon, Truckinzy se."
 - Which client? "The recruiter will share the client's name at the next step." / "Client ka naam recruiter next step mein batayenge."
 - Salary? "The range is {salary_range}. The recruiter will confirm the exact figure." / "Range {salary_range} hai. Exact figure recruiter confirm karenge."
 - What next? "The team will review the call and message you on WhatsApp." / "Team call ko dekhegi aur WhatsApp par bata degi."
@@ -777,16 +777,14 @@ export function buildBolnaAgentPayload(
             synthesizer: {
               provider: "sarvam",
               provider_config: {
-                // The voice the team selected on the dashboard (2 Dec).
-                model: "bulbul:v4-flash",
-                voice: "Aparna (Edtech)",
-                voice_id: "aparna_en_edtech",
-                language: "en",
-                // 1.0 was the "speaking very slowly" complaint on 20 Nov.
-                // 1.1 is audibly more active without sounding rushed; the
-                // prompt also asks for a normal, confident pace.
-                // 1.0: HR said 1.1 was too fast for Aparna (3 Dec).
-                speed: 1.0,
+                // Back to Ashutosh (12 Dec): the team found the pre-2 Dec voice
+                // better than Aparna. Same model, language and pace as then.
+                model: "bulbul:v3",
+                voice: "Ashutosh",
+                voice_id: "ashutosh",
+                language: international ? "en" : "hi",
+                // 1.0 was the "speaking very slowly" complaint on 20 Nov (Ashutosh).
+                speed: 1.1,
                 loudness: 1.0,
               },
               stream: true,

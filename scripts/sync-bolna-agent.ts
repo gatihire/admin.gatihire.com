@@ -67,10 +67,10 @@ async function main() {
     international
       ? ["Deepgram English transcriber", transcriber.provider === "deepgram" && transcriber.language === "en", `provider=${transcriber.provider}/${transcriber.language}`]
       : ["Deepgram Flux multilingual", (process.env.BOLNA_TRANSCRIBER || "flux") !== "flux" || transcriber.model === "flux-general-multi", `model=${transcriber.model}/${transcriber.language}`],
-    ["feminine Hinglish forms", international || livePrompt.includes("samajh gayi") && !livePrompt.includes("Samajh gaya. Humne"), "prompt"],
+    ["Ayush, masculine Hinglish forms", international || livePrompt.includes("main Ayush bol raha hoon") && !livePrompt.includes("bol rahi hoon,"), "prompt"],
     ["closing waits for a finished answer", international || livePrompt.includes("BEFORE ANY CLOSING"), "prompt"],
     ["short dead air", international || Number(taskConfig.incremental_delay) <= 300, `incremental_delay=${taskConfig.incremental_delay}`],
-    ["voice speed 1.0", Number(tools.synthesizer?.provider_config?.speed) === 1, `speed=${tools.synthesizer?.provider_config?.speed}`],
+    ["voice Ashutosh (bulbul:v3, 1.1)", tools.synthesizer?.provider_config?.voice_id === "ashutosh" && tools.synthesizer?.provider_config?.model === "bulbul:v3" && Number(tools.synthesizer?.provider_config?.speed) === 1.1, `voice=${tools.synthesizer?.provider_config?.voice_id}/${tools.synthesizer?.provider_config?.model}/${tools.synthesizer?.provider_config?.speed}`],
     ["warm-up question", livePrompt.includes("what does a normal day look like"), "prompt"],
     ["unfinished-answer rule", livePrompt.includes("If the answer sounds unfinished"), "prompt"],
     ["strict hangup rule", String(taskConfig.call_cancellation_prompt || "").includes("Ending without first saying a closing line is never allowed"), "call_cancellation_prompt"],

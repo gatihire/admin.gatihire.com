@@ -136,8 +136,13 @@ test("language: English default, never asks, switches once", () => {
   assert.equal(tr.provider, "deepgram")
   assert.equal(tr.model, "flux-general-multi")
   assert.match(BOLNA_MASTER_PROMPT, /never close in English after switching/)
-  assert.match(BOLNA_MASTER_PROMPT, /samajh gayi/)
-  assert.doesNotMatch(BOLNA_MASTER_PROMPT.replace(/Never "samajh gaya"[^.]*\./, ""), /Samajh gaya\b/)
+  // 12 Dec: back to the Ashutosh voice, so the agent is Ayush and speaks in masculine forms.
+  assert.match(BOLNA_MASTER_PROMPT, /You are Ayush/)
+  assert.match(BOLNA_MASTER_PROMPT, /main Ayush bol raha hoon/)
+  assert.doesNotMatch(BOLNA_MASTER_PROMPT.replace(/Never "samajh gayi"[^.]*\./, ""), /samajh gayi|rahi hoon/i)
+  const syn = p.agent_config.tasks[0].tools_config.synthesizer.provider_config
+  assert.equal(syn.voice_id, "ashutosh")
+  assert.equal(syn.model, "bulbul:v3")
 })
 
 test("adaptive: early exit is a finished call, not an incomplete one", async () => {
