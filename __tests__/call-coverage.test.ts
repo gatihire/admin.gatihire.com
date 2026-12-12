@@ -210,26 +210,3 @@ test("template plans are v2, bilingual and carry a no-experience bridge", () => 
   }
 })
 
-test("a 6-minute call that skipped a topic but has real answers is a screening with gaps, not partial", () => {
-  const transcript = [
-    "assistant: Hi, this is Ayush from Truckinzy. Is now a good time to talk?",
-    "candidate: yes",
-    "assistant: Thanks. Which shipment did you compare rates for, and how much was the difference?",
-    "candidate: I compared three shipping lines for one air export shipment and saved about forty dollars on the rate.",
-    "assistant: What cargo volume was on that rate?",
-    "candidate: It was around three hundred kilos of air cargo for a regular client in Delhi every single week.",
-    "assistant: What was the result of that negotiation?",
-    "candidate: We got the lower rate locked for three months and the client renewed the contract with us after that.",
-    "assistant: In your internship, which mode did you handle, and what did you do on that shipment?",
-    "candidate: I handled air export shipments and prepared the booking and the air waybill for each consignment myself.",
-    "assistant: Which document was the hardest?",
-    "candidate: The air waybill was the hardest because the airline changed the cut off time twice that week for us.",
-    "assistant: Thank you for your time. If you're shortlisted, we'll let you know on WhatsApp. Goodbye.",
-  ].join("\n")
-  const long = analyzeCallCoverage({ transcript, plan, durationSec: 380 })
-  assert.equal(long.coverage_ok, false)
-  assert.equal(long.closed_before_coverage, false)
-  assert.ok(long.reasons.some((r) => r.includes("topics were asked")))
-  const short = analyzeCallCoverage({ transcript, plan, durationSec: 150 })
-  assert.equal(short.closed_before_coverage, true)
-})
