@@ -4,7 +4,7 @@ import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
 import { deriveOrigin, deriveCandidateFlow, type CandidateOrigin } from "@/lib/origin"
 import { orchestrateScreening, systemDecidesMode, getPublicJobUrl, formatSalaryRange, jobLocation } from "@/lib/call-orchestrator"
 import { getWhatsAppService, talentOutreachTemplateName } from "@/lib/whatsapp"
-import { placeCallImmediately, prepareScheduleOffer, markScheduleOffer } from "@/lib/scheduled-call"
+import { placeCallImmediately, prepareScheduleOffer, markScheduleOffer, markRecruiterApproval } from "@/lib/scheduled-call"
 import { logger } from "@/lib/logger"
 import { sendSessionMessage, hasEnoughToScreen } from "@/lib/info-collector-v2"
 import { logCandidateActivityBatch } from "@/lib/activity-logger"
@@ -43,6 +43,8 @@ async function renudgeExistingParticipant(opts: {
   source?: string | null
   callMode?: TriggerRequest["callMode"]
   now: string
+  /** Who pressed Nudge (recorded as the approval when the pre-screen flagged the candidate). */
+  actor?: string | null
 }): Promise<{ ok: boolean; kind: "nudge" | "call"; error?: string; executionId?: string | null }> {
   const { participantId, candidate, job, client, origin, source, callMode, now } = opts
   const whatsapp = getWhatsAppService()
@@ -105,7 +107,36 @@ async function renudgeExistingParticipant(opts: {
     let outboundLocation = ""
     let outboundSalary = ""
     let outboundCompany = ""
-    const portalShortlist = flow === "portal"
+    let portalShortlist = flow === "portal"
+
+    // Portal applicants (12 Dec): decide BEFORE sending what the nudge can be.
+    // HR pressing Nudge is a human decision. The pre-screen used to refuse it
+    // for every "needs_review" candidate (salary above budget etc.) and every
+    // candidate with no CTC/notice on file, so nudges "failed" for days.
+    //  - needs_review / no decision → record HR's approval, then send the picker
+    //  - not enough on file        → ask for the details (WhatsApp form) instead
+    //  - filtered_out / rejected    → still refused, with the reason
+    let offerReady = false
+    if (portalShortlist) {
+      let offer = await prepareScheduleOffer(participantId)
+      if (!offer.ok && /not enough on file/i.test(offer.reason)) {
+        portalShortlist = false // falls through to the details form below
+      } else if (!offer.ok && offer.decision !== "filtered_out" && !/\(rejected\)/.test(offer.reason)) {
+        await markRecruiterApproval(participantId, "hr_nudge", opts.actor ?? null)
+        offer = await prepareScheduleOffer(participantId)
+      }
+      if (portalShortlist && !offer.ok) {
+        logger.warn("Re-nudge shortlist picker withheld", { participantId, reason: offer.reason })
+        return {
+          ok: false,
+          kind: "nudge",
+          error: offer.decision === "filtered_out"
+            ? "Pre-screen filtered this candidate out. Open Review to see why and approve them if you still want a call."
+            : offer.reason,
+        }
+      }
+      offerReady = portalShortlist
+    }
 
     // Outbound re-nudges always re-run the full outbound opener — outreach plus
     // job link — and stop there, regardless of the mode HR picked.
@@ -145,14 +176,7 @@ async function renudgeExistingParticipant(opts: {
       // the eligibility gate would refuse. The first trigger stored the
       // pre-screen result and offer marker, then a later buggy write clobbered
       // them — running this again re-arms the gate so a fresh tap places a call.
-      const offer = await prepareScheduleOffer(participantId)
-      if (!offer.ok) {
-        logger.warn("Re-nudge shortlist picker withheld — call would be refused", {
-          participantId,
-          reason: offer.reason,
-        })
-        return { ok: false, kind: "nudge", error: offer.reason }
-      }
+      if (!offerReady) return { ok: false, kind: "nudge", error: "Couldn't prepare the call-time message. Try again." }
       template = "shortlist_call_schedule"
       msgResult = await whatsapp.sendShortlistSchedule({
         phoneNumber: candidate.phone as string,
@@ -554,6 +578,7 @@ export async function POST(request: NextRequest) {
         source: sourceByCandidate.get(du.candidateId) || (candidate as any).source,
         callMode,
         now,
+        actor,
       })
       const action = await recordHrAction(du.participantId, {
         action: result.kind === "call" ? "call" : "nudge",

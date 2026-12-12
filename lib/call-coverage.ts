@@ -393,7 +393,12 @@ export function analyzeCallCoverage(opts: {
   // were actually asked; an agent that bails after two questions is still an
   // incomplete call and goes back to HR.
   const earlyExit = EARLY_EXIT_CLOSING.test(transcript) && questionTurns >= 4 && candidate.length >= 4
-  const closedBeforeCoverage = hasClosingLine && !declined && !earlyExit && !coverageOk
+  // A real conversation that ran past the 4:30 floor and produced evidence is a
+  // screening with gaps, not a partial call (12 Dec: 6-minute calls that asked
+  // 1-2 of 3 topics were filed "partial", unscored and marked failed). The
+  // missing topics stay in `reasons` for HR; thin or short calls still fail.
+  const enoughToAssess = duration >= MIN_EXPECTED_SECONDS && topicsWithEvidence >= 1 && substantiveAnswers >= 4
+  const closedBeforeCoverage = hasClosingLine && !declined && !earlyExit && !coverageOk && !enoughToAssess
 
   return {
     assessable: true,
