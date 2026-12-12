@@ -363,30 +363,16 @@ export function analyzeCallCoverage(opts: {
   }
 
   const questionTurns = questionSegments.length
-  const minQuestionTurns = plannedTopics + 1
-  const coverageOk =
-    topicsAsked >= plannedTopics &&
-    topicsWithEvidence >= plannedTopics &&
-    questionTurns >= minQuestionTurns &&
-    // Length is a proxy, not the goal. A call that asked and got answers on
-    // every topic with 8+ questions is a full screening even if the candidate
-    // answered briskly (3 Dec: 2/2 topics, 11 questions, 3m36s was filed as
-    // "partial"). The 4:30 floor only applies to calls thin on questions.
-    (duration >= MIN_EXPECTED_SECONDS || questionTurns >= FULL_SCREEN_QUESTION_TURNS)
+  // Evidence, not counts (12 Dec): a screening is complete when every planned
+  // topic was asked and produced a concrete answer, however few questions or
+  // minutes that took. Question counts and the 4:30 floor no longer decide it.
+  const coverageOk = topicsAsked >= plannedTopics && topicsWithEvidence >= plannedTopics
 
   if (topicsAsked < plannedTopics) {
     reasons.push(`only ${topicsAsked} of ${plannedTopics} topics were asked`)
   }
   if (topicsWithEvidence < plannedTopics) {
     reasons.push(`only ${topicsWithEvidence} of ${plannedTopics} topics produced evidence`)
-  }
-  if (questionTurns < minQuestionTurns) {
-    reasons.push(`only ${questionTurns} question turns (expected at least ${minQuestionTurns})`)
-  }
-  if (duration > 0 && duration < MIN_EXPECTED_SECONDS && questionTurns < FULL_SCREEN_QUESTION_TURNS) {
-    const mins = Math.floor(duration / 60)
-    const secs = Math.round(duration % 60)
-    reasons.push(`call closed at ${mins}m ${secs}s, before the 4m 30s floor`)
   }
 
   // An early exit is only honoured once the warm-up and topic 1 with follow-ups

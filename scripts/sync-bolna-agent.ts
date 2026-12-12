@@ -57,8 +57,9 @@ async function main() {
   const checks = [
     ["prompt under 8k chars", livePrompt.length < 8000, `${livePrompt.length} chars`],
     ["never ask language preference", international || livePrompt.includes("Never ask which language they prefer"), "prompt"],
-    ["closing gate (9 questions)", livePrompt.includes("at least 9 questions"), "prompt"],
+    ["closes on evidence, not counts", livePrompt.includes("EVIDENCE, NOT COUNTS") && !livePrompt.includes("at least 9 questions"), "prompt"],
     ["adaptive tracks", livePrompt.includes("ADAPT") && livePrompt.includes("STRETCH TOPIC"), "prompt"],
+    ["every topic before depth", livePrompt.includes("Every topic before any extra depth") && livePrompt.includes("NEVER CLOSE WITH A TOPIC UNASKED"), "prompt"],
     international
       ? ["English only", livePrompt.includes("LANGUAGE — English only") && !livePrompt.includes("one switch at most"), "prompt"]
       : ["English default, one switch", livePrompt.includes("English by default, one switch at most"), "prompt"],

@@ -83,22 +83,18 @@ test("template never says shipment to a non-logistics role, or internship to an 
   for (const t of plan.topics) assert.equal(t.digs.length, MAX_DIGS_PER_TOPIC)
 })
 
-test("a plan can carry enough questions for a 4.5–5.5 minute call", () => {
-  // warm-up + 3 asks + 2 follow-ups minimum per topic must clear the 9-question gate
-  assert.ok(MAX_DIGS_PER_TOPIC >= 3)
-  assert.ok(1 + 3 + 3 * 2 >= 9)
-  assert.match(BOLNA_MASTER_PROMPT, /at least 9 questions/)
-  assert.match(BOLNA_MASTER_PROMPT, /up to two follow-ups each/)
-})
-
-test("every topic is asked before depth, and the call never closes with a topic unasked (12 Dec)", () => {
-  // 7 of 34 calls (Nov-Dec) skipped a topic: the agent dug 3 deep on topics 1-2
-  // and the 8-minute carrier cap arrived before topic 3.
-  assert.match(BOLNA_MASTER_PROMPT, /EVERY TOPIC FIRST, DEPTH SECOND/)
-  assert.match(BOLNA_MASTER_PROMPT, /After 10 questions, if a planned topic has not been started, go to it now/)
+test("the agent closes on evidence, not question counts (12 Dec)", () => {
+  // Goal: enough evidence per topic to decide whether to share with the client.
+  // 7 of 34 calls skipped a topic because the agent dug deep early and hit the 8-minute cut.
+  assert.ok(MAX_DIGS_PER_TOPIC >= 2)
+  assert.match(BOLNA_MASTER_PROMPT, /EVIDENCE, NOT COUNTS/)
+  assert.match(BOLNA_MASTER_PROMPT, /follow up only while the answer is vague/)
+  assert.match(BOLNA_MASTER_PROMPT, /Every topic before any extra depth/)
+  assert.match(BOLNA_MASTER_PROMPT, /a topic is still unasked, go to it now/)
   assert.match(BOLNA_MASTER_PROMPT, /NEVER CLOSE WITH A TOPIC UNASKED/)
   assert.match(BOLNA_MASTER_PROMPT, /only after every planned topic has been asked, ask the STRETCH TOPIC/)
-  assert.doesNotMatch(BOLNA_MASTER_PROMPT, /at least two follow-ups each \(a third/)
+  assert.doesNotMatch(BOLNA_MASTER_PROMPT, /at least 9 questions/)
+  assert.doesNotMatch(BOLNA_MASTER_PROMPT, /at least two follow-ups each/)
 })
 
 test("the agent cannot hang up mid-answer", () => {

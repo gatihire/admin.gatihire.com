@@ -180,7 +180,7 @@ test("a closing line at 2:04 with skipped digs is incomplete", () => {
   assert.equal(c.topics_asked, 3)
   assert.equal(c.closed_before_coverage, true)
   assert.equal(c.coverage_ok, false)
-  assert.ok(c.reasons.some((r) => r.includes("4m 30s")))
+  assert.ok(c.reasons.some((r) => r.includes("no concrete answer")))
 })
 
 test("no stored plan is not assessable, so old rows are never gated", () => {
