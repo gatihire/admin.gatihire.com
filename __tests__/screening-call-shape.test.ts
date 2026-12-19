@@ -126,7 +126,10 @@ test("live payload: voicemail on, no platform goodbye, patient listening", () =>
   const task = p.agent_config.tasks[0]
   assert.equal(task.task_config.voicemail, true)
   assert.equal(task.task_config.call_hangup_message, null)
-  assert.equal(task.task_config.call_terminate, 600)
+  assert.equal(task.task_config.call_terminate, 480)
+  // Strong calls extend dynamically but must close inside the 8-minute cut (19 Dec).
+  assert.match(BOLNA_MASTER_PROMPT, /at most TWO follow-ups/)
+  assert.match(BOLNA_MASTER_PROMPT, /after question 13 always close/)
   assert.ok(task.task_config.trigger_user_online_message_after >= 25, "do not prod people who are thinking")
   assert.doesNotMatch(BOLNA_MASTER_PROMPT, /normal day look like\?"/)
   assert.notEqual(task.task_config.backchanneling, true, "no agent sounds while the candidate talks")
