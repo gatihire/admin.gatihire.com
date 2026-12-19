@@ -261,3 +261,15 @@ test("coverage: a brisk call that covered every topic is complete, not partial",
   assert.ok(c.question_turns >= 8)
   assert.equal(c.closed_before_coverage, false, c.reasons.join("; "))
 })
+
+// 19 Dec founder feedback: one-word answers get one firm "explain properly",
+// not more questions; the question ceiling moves with answer length.
+test("short answers get one 'explain properly'; pace follows answer length", () => {
+  assert.match(BOLNA_MASTER_PROMPT, /This is your interview, and the client will read these answers/)
+  assert.match(BOLNA_MASTER_PROMPT, /Yeh aapka interview hai, client yeh jawab padhenge/)
+  assert.match(BOLNA_MASTER_PROMPT, /ONCE per call/)
+  assert.match(BOLNA_MASTER_PROMPT, /do not add questions/)
+  assert.match(BOLNA_MASTER_PROMPT, /PACE BY ANSWERS/)
+  assert.match(BOLNA_MASTER_PROMPT, /close by question 10/)
+  assert.match(BOLNA_MASTER_PROMPT, /after question 13 always close/)
+})

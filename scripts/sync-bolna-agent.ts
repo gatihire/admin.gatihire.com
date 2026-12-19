@@ -73,6 +73,8 @@ async function main() {
     ["voice Ashutosh (bulbul:v3, 1.1)", tools.synthesizer?.provider_config?.voice_id === "ashutosh" && tools.synthesizer?.provider_config?.model === "bulbul:v3" && Number(tools.synthesizer?.provider_config?.speed) === 1.1, `voice=${tools.synthesizer?.provider_config?.voice_id}/${tools.synthesizer?.provider_config?.model}/${tools.synthesizer?.provider_config?.speed}`],
     ["warm-up asks about their current company", livePrompt.includes("what do you handle yourself?") && livePrompt.includes("Never ask what a normal day looks like"), "prompt"],
     ["strong calls close after question 13", livePrompt.includes("at most TWO follow-ups") && livePrompt.includes("after question 13 always close"), "prompt"],
+    ["pace by answers (10 long / 13 short)", livePrompt.includes("PACE BY ANSWERS") && livePrompt.includes("close by question 10"), "prompt"],
+    ["one 'explain properly' for one-word answers", livePrompt.includes("the client will read these answers") && livePrompt.includes("do not add questions"), "prompt"],
     ["fewer filler reactions", livePrompt.includes("Never open two turns in a row with a reaction"), "prompt"],
     ["silence check after 25 s", Number(taskConfig.trigger_user_online_message_after) === 25 && Number(taskConfig.hangup_after_silence) === 60, `online=${taskConfig.trigger_user_online_message_after}/hangup=${taskConfig.hangup_after_silence}`],
     ["unfinished-answer rule", livePrompt.includes("If the answer sounds unfinished"), "prompt"],
