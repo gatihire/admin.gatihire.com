@@ -740,7 +740,9 @@ export function buildBolnaAgentPayload(
   void transcriberLanguage
   return {
     agent_config: {
-      agent_name: opts?.agentName || (international ? "Gati Hire Screening — International" : "Gati Hire Screening"),
+      // "LIVE" in the name: the Bolna account also holds test and unused agents,
+      // and HR could not tell which one places the calls (19 Dec).
+      agent_name: opts?.agentName || (international ? "LIVE · Screening International (non-+91, English)" : "LIVE · Screening India (Ayush)"),
       agent_welcome_message: welcome,
       webhook_url: `${webhookBase}/api/bolna/webhook/execution`,
       // No provider-side calling window. Bolna otherwise falls back to a
