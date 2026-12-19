@@ -143,7 +143,7 @@ const ACRONYMS = [
  * questions; this is the guarantee. A phone screener that opens with
  * "kya aapne kabhi" gets a one-word answer and the call is over.
  */
-const BANNED_ASK: { re: RegExp; label: string }[] = [
+const BANNED_ASK: { re: RegExp; label: string; process?: boolean }[] = [
   { re: /kya aapne kabhi/i, label: "closed past-experience question" },
   { re: /\bkya aap\b/i, label: "closed yes/no question" },
   { re: /comfortable (hain|ho|hai)/i, label: "comfort question" },
@@ -158,8 +158,8 @@ const BANNED_ASK: { re: RegExp; label: string }[] = [
   // A process question produces a narrated walkthrough, not evidence of work.
   // "Rate kaise negotiate kiya?" was answered with a generic comparison story
   // that named no shipment, carrier, volume or result. Ask for the instance.
-  { re: /\bkaise\b/i, label: "process question (kaise) — ask for a real instance instead" },
-  { re: /\bhow (did|do|would|will) (you|your)\b/i, label: "process question (how did you) — ask for a real instance instead" },
+  { re: /\bkaise\b/i, label: "process question (kaise) — ask for a real instance instead", process: true },
+  { re: /\bhow (did|do|would|will) (you|your)\b/i, label: "process question (how did you) — ask for a real instance instead", process: true },
 ]
 
 /**
@@ -207,7 +207,7 @@ function checkAsk(
   allowedText: string,
   maxWords = MAX_ASK_WORDS,
   lang: "hinglish" | "english" = "hinglish",
-  opts: { requireAnchor?: boolean } = {}
+  opts: { requireAnchor?: boolean; allowProcess?: boolean } = {}
 ): string[] {
   const errors: string[] = []
   if (wordCount(ask) > maxWords) {
@@ -255,6 +255,11 @@ function checkAsk(
     errors.push(`non-Latin script (Devanagari) in question: ${ask}`)
   }
   for (const rule of BANNED_ASK) {
+    // A follow-up comes after the candidate has named a real instance, so
+    // "How did you handle that delay?" asks about THEIR case, not a theory
+    // walkthrough. 19 Dec report: with only "which / how many" follow-ups,
+    // 27% of questions were recall checks and 35% of answers were 3 words.
+    if (opts.allowProcess && rule.process) continue
     if (rule.re.test(ask)) errors.push(`banned ${rule.label}: ${ask}`)
   }
   // A procedure question ("export quotation se final shipment tak ka process
@@ -299,7 +304,7 @@ export function validateInterviewPlan(
   //  - a topic whose own ask breaks a rule is dropped;
   //  - the plan only fails when fewer than 2 good topics survive.
   const warnings: string[] = []
-  const DIG_OPTS = { requireAnchor: false }
+  const DIG_OPTS = { requireAnchor: false, allowProcess: true }
   let stretch: InterviewPlanTopic | null = null
   const toCheck: { raw: any; isStretch: boolean }[] = [
     ...rawTopics.map((raw) => ({ raw, isStretch: false })),
@@ -682,9 +687,9 @@ const COMMON_DIGS: InterviewPlanDig[] = [
     prompt_en: "Give me one real example of that work?",
   },
   {
-    key: "scale",
-    prompt: "Us waqt kitna volume ya kitne log the?",
-    prompt_en: "What volume or how many people were involved?",
+    key: "handling",
+    prompt: "Usme koi problem aayi, to aapne kaise handle kiya?",
+    prompt_en: "What went wrong there, and how did you handle it?",
   },
   {
     key: "ownership",
@@ -1186,7 +1191,7 @@ HARD RULES — a plan that breaks any of these is rejected and regenerated:
 - EVERY topic "ask" must name ONE real thing the candidate can point to: a shipment, client,
   order, task, ticket, project, or a specific past instance. Use "kis", "kaun sa",
   "kitna", "ek baar", "pichle", "example". A topic with no instance anchor is rejected.
-- NEVER ask a process question. No "kaise", no "how did you", no "step-by-step",
+- A topic "ask" is NEVER a process question. No "kaise", no "how did you", no "step-by-step",
   "pura process", "end to end", "process bataiye". Ask what they actually did on one
   real occasion, not how the work is generally done.
   Bad: "Rate kaise negotiate kiya?"
@@ -1201,8 +1206,13 @@ HARD RULES — a plan that breaks any of these is rejected and regenerated:
 - Exactly 3 digs per topic (3 asks + 9 digs = up to 12 spoken questions, about
   5 minutes). Digs follow the candidate's answer, so they may refer back to it
   ("that shipment", "us case"). Each dig is 14 words or fewer, asks for ONE thing (instance, volume, own role,
-  result), and is spoken on its own turn. Every dig needs both "prompt" and
-  "prompt_en". No dig may start with "Kya" or use "kaise"/"how did you".
+  result, how they handled it), and is spoken on its own turn. Every dig needs both "prompt" and
+  "prompt_en". No dig may start with "Kya".
+- Mix the digs: at most ONE dig per topic is a recall check ("which one",
+  "how many", "kitne"). At least one dig asks how THEY handled the case they just
+  named — "How did you handle that delay?" / "Us delay ko aapne kaise handle kiya?".
+  A follow-up about their own case is allowed to use "how did you"/"kaise"; it is
+  never a theory question about how the work is generally done.
 - "if_no_experience" and "if_no_experience_en" are 12 words or fewer, and ask about
   the nearest real work they did. Never a sympathy line; always a bridge to evidence.
 - Never ask about salary/CTC, notice period, joining date, total experience, city,

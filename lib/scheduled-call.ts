@@ -471,7 +471,7 @@ export async function placeCallForParticipant(
   }
 ): Promise<PlaceCallResult> {
   const guard = opts?.guard ?? false
-  const actor: DialActor = opts?.actor ?? "system"
+  let actor: DialActor = opts?.actor ?? "system"
 
   logger.info("placeCallForParticipant called", { participantId, guard })
 
@@ -497,6 +497,14 @@ export async function placeCallForParticipant(
 
   const row = participant as unknown as ParticipantRow
   const candidate = row.candidates
+
+  // A slot a person booked keeps its owner when the queue fires it. Without
+  // this, a callback the candidate asked for at 9:30 pm arrives here as
+  // "system" and the night-time hold would move it to the next morning.
+  if (!opts?.actor && row.scheduled_call_at) {
+    if (row.booking_source === "candidate_requested") actor = "candidate"
+    else if (row.booking_source === HR_EXACT_TIME_SOURCE) actor = "hr"
+  }
 
   logger.info("Participant state", { 
     participantId, 
@@ -657,9 +665,40 @@ export async function placeCallForParticipant(
     }
   }
 
-  // No calling-hours gate. HR actions, candidate requests, retries and the
-  // watchdog all dial at any hour; the attempt budget, in-flight check and
-  // sibling-row guard above are unchanged.
+  // ── Already screened for this job: no automatic call ──────────────────────
+  // 19 Dec report: candidates were rung again after a full conversation,
+  // because a duplicate row for the same job kept its own retry clock. The
+  // automatic path stops here; a recruiter can still call on purpose.
+  if (actor === "system" && candidate.id && row.job_id) {
+    const { data: screened } = await supabaseAdmin
+      .from("phone_screening_participants")
+      .select("id")
+      .eq("candidate_id", candidate.id)
+      .eq("job_id", row.job_id)
+      .neq("id", participantId)
+      .eq("status", "completed")
+      .or("call_is_partial.is.null,call_is_partial.eq.false")
+      .limit(1)
+    if (screened && screened.length > 0) {
+      await supabaseAdmin
+        .from("phone_screening_participants")
+        .update({ next_retry_at: null, scheduled_call_at: null, updated_at: new Date().toISOString() })
+        .eq("id", participantId)
+      logger.info("Automatic call skipped — candidate already screened for this job", {
+        participantId,
+        screenedParticipantId: (screened[0] as { id: string }).id,
+      })
+      return {
+        success: false,
+        skipped: true,
+        reason: "no_longer_waiting",
+        error: "Already screened for this job on another row",
+      }
+    }
+  }
+
+  // Calling hours live in the phone gate (lib/call-gate-policy.ts): automatic
+  // dials wait for 8 am – 9 pm IST; HR and candidate-requested calls do not.
 
   const payload = row.call_payload_json
   const collected = buildAlreadyCollectedUserData(row.info_data, {

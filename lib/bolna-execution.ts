@@ -1973,9 +1973,31 @@ export async function handleFailedExecution(
   const maxRetriesReached = currentRetryCount >= MAX_CALL_ATTEMPTS
 
   // "busy" after a few seconds is usually the candidate pressing reject: they
-  // are not free now, so ringing again in 15 minutes is pestering. No answer
-  // waits out the phone gate's automatic cooldown (lib/call-gate.ts).
-  const retryMinutes = execution.status === "busy" ? 120 : 60
+  // are not free now, so ringing again soon is pestering. Both wait at least
+  // the phone gate's automatic cooldown (2 h, lib/call-gate-policy.ts); the
+  // gate also holds anything that lands between 9 pm and 8 am IST.
+  const retryMinutes = 120
+
+  // Two rejects in a row is an answer, not bad timing (19 Dec report). Stop
+  // the automatic ladder and leave it to the recruiter and the WhatsApp nudge.
+  let repeatedBusy = false
+  if (execution.status === "busy") {
+    const { data: fresh } = await supabaseAdmin
+      .from("phone_screening_participants")
+      .select("screening_context")
+      .eq("id", participant.id)
+      .maybeSingle()
+    const history = (fresh?.screening_context as any)?.call_attempt_history
+    const previous = Array.isArray(history) && history.length ? history[history.length - 1] : null
+    repeatedBusy = String(previous?.bolna_status || "").toLowerCase() === "busy"
+  }
+
+  // A long conversation that broke off is not a missed call: the candidate
+  // has talked to us. Ringing them again on a timer is what the report saw as
+  // "called again after a full conversation". HR reviews and decides.
+  const callSeconds = Number(execution.conversation_duration ?? execution.telephony_data?.duration ?? 0)
+  const longInterrupted = !!isPartialCall && callSeconds >= 180
+  const stopAutoRetry = repeatedBusy || longInterrupted
 
   const hangupBy = (execution as any)?.hangup_by ?? execution.telephony_data?.hangup_by ?? null
   const hangupReason = execution.telephony_data?.hangup_reason ?? (execution as any)?.hangup_reason ?? null
@@ -1997,7 +2019,15 @@ export async function handleFailedExecution(
   }
 
   // Only set next_retry_at if we haven't reached max retries
-  if (!maxRetriesReached) {
+  if (stopAutoRetry && !maxRetriesReached) {
+    patch.next_retry_at = null
+    patch.needs_manual_followup = true
+    logger.info("Automatic retries stopped", {
+      participantId: participant.id,
+      reason: repeatedBusy ? "busy_twice" : "long_interrupted_call",
+      callSeconds,
+    })
+  } else if (!maxRetriesReached) {
     patch.next_retry_at = new Date(Date.now() + retryMinutes * 60 * 1000).toISOString()
     // Retries we schedule ourselves are auto-retries, not candidate callbacks.
     // Without this, "Call booked" meant both things at once.
@@ -2152,8 +2182,10 @@ export async function handleFailedExecution(
     ? "Call got cut off mid-conversation — whatever was captured is flagged for human review."
     : maxRetriesReached
       ? "Couldn't reach the candidate after several attempts — the profile is marked unreachable."
+      : repeatedBusy
+        ? "The candidate rejected the call twice — no more automatic calls. A recruiter should follow up."
       : unanswered
-        ? "The candidate didn't pick up — we'll retry shortly."
+        ? "The candidate didn't pick up — we'll try again in a couple of hours."
         : execution.status === "error" || execution.status === "failed"
           ? "The call failed to connect — we'll try again later."
           : `The call ended early (${execution.status}).`
@@ -2216,6 +2248,10 @@ export async function handleFailedExecution(
         .eq("id", participant.id)
     }
   }
+
+  // Retries stopped (rejected twice, or a long call that broke off): the
+  // WhatsApp above still lets the candidate book a time; nothing else dials.
+  if (stopAutoRetry) return
 
   // Schedule the retry via a QStash delayed publish (no DB polling).
   const scheduled = await scheduleBolnaCall(participant.id, retryMinutes * 60)

@@ -48,11 +48,12 @@ export const VERDICT_SCORES: Record<string, { score: number; recommendation: Sco
 }
 
 /**
- * The plan promises five minutes and the agent is terminated at six. It lives
- * here because the scorer has to recognise "this call ended because we stopped
- * it" as distinct from "this call broke".
+ * The provider cuts the call here. It lives here because the scorer has to
+ * recognise "this call ended because we stopped it" as distinct from "this
+ * call broke". 480 s cut 18% of real conversations mid-goodbye (19 Dec
+ * report); 600 s leaves room to close a strong call.
  */
-export const SCREENING_HARD_CAP_SECONDS = 480
+export const SCREENING_HARD_CAP_SECONDS = 600
 
 /** Provider duration is rounded and lands a second or two either side of the
  *  cap, so a call is treated as capped when it reaches the cap within 15s. */

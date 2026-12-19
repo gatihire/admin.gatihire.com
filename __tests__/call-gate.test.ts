@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { decideDial, dedupeDials, DIAL_POLICY, type DialRecord } from "../lib/call-gate-policy"
+import { decideDial, dedupeDials, DIAL_POLICY, nextSystemCallingStart, type DialRecord } from "../lib/call-gate-policy"
 
 const NOW = new Date("2026-12-03T14:30:00Z")
 const ago = (min: number, extra: Partial<DialRecord> = {}): DialRecord => ({
@@ -14,7 +14,7 @@ test("first call to a number is allowed for every actor", () => {
   }
 })
 
-test("3 Dec replay: nine automatic dials in an hour become two, an hour apart", () => {
+test("3 Dec replay: nine automatic dials in an hour become one", () => {
   // Real dial times for +919711310042 (UTC): 13:19 13:20 13:28 13:34 13:36 13:44 14:12 14:15 14:19
   const times = ["13:19", "13:20", "13:28", "13:34", "13:36", "13:44", "14:12", "14:15", "14:19"]
   const history: DialRecord[] = []
@@ -27,8 +27,8 @@ test("3 Dec replay: nine automatic dials in an hour become two, an hour apart", 
       history.push({ at })
     }
   }
-  // 13:19 passes; everything until 14:19 is held by the 60-minute cooldown.
-  assert.equal(allowed, 2)
+  // 13:19 passes; everything after it is inside the 2-hour cooldown.
+  assert.equal(allowed, 1)
 })
 
 test("a live call on any row blocks every actor, HR included", () => {
@@ -52,13 +52,13 @@ test("automatic dials wait out the cooldown; HR and candidate do not", () => {
   const history = [ago(20)]
   const sys = decideDial("system", history, NOW)
   assert.equal(!sys.allow && sys.reason, "cooldown")
-  assert.ok(!sys.allow && sys.retryAfter && sys.retryAfter.getTime() === NOW.getTime() + 40 * 60 * 1000)
+  assert.ok(!sys.allow && sys.retryAfter && sys.retryAfter.getTime() === NOW.getTime() + 100 * 60 * 1000)
   assert.equal(decideDial("hr", history, NOW).allow, true)
   assert.equal(decideDial("candidate", history, NOW).allow, true)
 })
 
 test("automatic daily cap hands the person to a recruiter (no retry time)", () => {
-  const history = [ago(70), ago(200), ago(400)]
+  const history = [ago(130), ago(200), ago(400)]
   const d = decideDial("system", history, NOW)
   assert.equal(!d.allow && d.reason, "daily_cap")
   assert.equal(!d.allow && d.retryAfter, null)
@@ -98,4 +98,30 @@ test("dials on different rows minutes apart stay separate", () => {
 test("a candidate asking to be called is not refused by the daily cap", () => {
   const history = [ago(10), ago(30), ago(60), ago(90), ago(120), ago(150)]
   assert.equal(decideDial("candidate", history, NOW).allow, true)
+})
+
+// 19 Dec report: 31% of automatic calls went out between 9 pm and 8 am IST.
+test("automatic dials are held overnight until 8 am IST", () => {
+  const night = new Date("2026-12-19T17:00:00Z") // 10:30 pm IST
+  const d = decideDial("system", [], night)
+  assert.equal(!d.allow && d.reason, "quiet_hours")
+  assert.equal(!d.allow && d.retryAfter?.toISOString(), "2026-12-20T02:30:00.000Z") // 8:00 am IST next day
+})
+
+test("just after midnight IST, the hold ends at 8 am the same day", () => {
+  assert.equal(nextSystemCallingStart(new Date("2026-12-19T19:00:00Z")).toISOString(), "2026-12-20T02:30:00.000Z")
+  assert.equal(nextSystemCallingStart(new Date("2026-12-19T20:00:00Z")).toISOString(), "2026-12-20T02:30:00.000Z")
+})
+
+test("calling-hours edges: 7:59 am held, 8:00 am and 8:59 pm open, 9:00 pm held", () => {
+  assert.equal(decideDial("system", [], new Date("2026-12-19T02:29:00Z")).allow, false)
+  assert.equal(decideDial("system", [], new Date("2026-12-19T02:30:00Z")).allow, true)
+  assert.equal(decideDial("system", [], new Date("2026-12-19T15:29:00Z")).allow, true)
+  assert.equal(decideDial("system", [], new Date("2026-12-19T15:30:00Z")).allow, false)
+})
+
+test("HR and candidate-requested calls are not held at night", () => {
+  const night = new Date("2026-12-19T17:00:00Z")
+  assert.equal(decideDial("hr", [], night).allow, true)
+  assert.equal(decideDial("candidate", [], night).allow, true)
 })

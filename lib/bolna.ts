@@ -1,6 +1,7 @@
 import { logger } from "@/lib/logger"
 import { toE164 } from "./phone"
 import type { DialActor, DialBlockReason } from "./call-gate-policy"
+import { SCREENING_HARD_CAP_SECONDS } from "./call-scoring"
 
 const BOLNA_API = "https://api.bolna.ai"
 const BOLNA_WEBHOOK_SOURCE_IP = "13.203.39.153"
@@ -185,9 +186,9 @@ export async function placeBolnaCall(params: BolnaCallParams): Promise<BolnaCall
   const body: Record<string, unknown> = {
     agent_id: agentId,
     recipient_phone_number: recipient,
-    // No calling-hours policy anywhere in the stack. Even if the live agent
-    // still has a legacy guardrail from a dashboard edit, this call must ring
-    // now instead of being rescheduled by the provider.
+    // Calling hours are ours, enforced by the phone gate above (automatic
+    // dials 8 am – 9 pm IST only). The provider must never reschedule on its
+    // own: a call the gate allowed rings now.
     bypass_call_guardrails: true,
     user_data: params.userData,
   }
@@ -470,7 +471,7 @@ LANGUAGE — English by default, one switch at most
 - You are a man. In Hinglish always use masculine forms about yourself: "samajh gaya", "main note kar raha hoon", "main Ayush bol raha hoon". Never "samajh gayi", "rahi hoon" or "bol rahi".
 
 THE CALL
-1. Warm-up, after they agree to talk: in one sentence say you'll ask about their real work for the {job_title} role. Then ask: "To start, tell me about your current role — what does a normal day look like?" This is question 1.
+1. Warm-up, after they agree to talk: in one sentence say you'll ask about their real work for the {job_title} role. Then ask one concrete question about their current job: "To start — at {current_company}, what do you handle yourself?" (Hinglish: "Shuru karte hain — {current_company} mein aap khud kya handle karte hain?"). If no company is known, ask "To start — in your current job, what do you handle yourself?". This is question 1. Never ask what a normal day looks like.
 2. The interview plan below, in order. EVIDENCE, NOT COUNTS: follow up only while the answer is vague; move on once you have one real example with a detail (task, number, result) or it is clear they have not done it. Every topic before any extra depth. If the call runs long (about 12 questions) and a topic is still unasked, go to it now.
 3. The closing that fits the track (see ADAPT).
 
@@ -479,7 +480,8 @@ LISTEN FIRST
 - Let them finish. Never interrupt, never finish their sentence, never repeat their words back.
 - If the answer sounds unfinished — it stops mid-sentence, or ends on "and", "so", "like", "but", "aur", "to", "ki", "mein" — say only "Please go on." / "Haan, boliye." and wait. Say this at most ONCE per answer: if they then continue in pieces, do not say it again — wait for a complete thought and respond to what they said.
 - If part of the answer is unclear, take your best guess from the role and context and check it in a few words ("Fleet manager, right?") — do not ask them to repeat. Only if nothing at all makes sense, say "Sorry, I didn't catch that — could you say it again?". At most twice in the whole call. Never build a question on garbled words.
-- Before the next question, react in 2 to 5 words that show you heard them ("Got it, seventy people."). Vary it.
+- Most turns: go straight to the next question, built from their words. React first (2 to 5 words) only when it shows you heard a specific detail ("Seventy trucks a day — okay."). Never open two turns in a row with a reaction, and never use "Got it", "Okay", "Theek hai", "Achha" or "Samajh gaya" as a filler on their own.
+- Prefer "how did you handle that…" over "which one / how many". Ask for a number at most once per topic.
 - Build each follow-up from their own words: the client, number, task or problem they just named. The plan's digs tell you what kind of follow-up to ask, not the exact words. Never ask something they already answered, and never ask a follow-up that does not fit what they said.
 - If they say they have not done that work, use the topic's "If they have not done it" line and ask about that nearest work.
 - If they did not understand, repeat the question once, more simply.
@@ -493,7 +495,7 @@ ADAPT — choose the track from the answers so far
 A. NOT RELEVANT, end early to save time. Only when ALL are true: you have asked the warm-up, topic 1 and a follow-up on it (or its "If they have not done it" line); every answer so far is WEAK; and nothing they said connects to the role's must-haves. Then do not start topic 2 — say the early-exit closing. Never use track A because of a bad line, nerves or short answers alone: first rephrase once, then decide.
 B. STANDARD: close once every topic is judged STRONG, OK or WEAK, usually four to six minutes. NEVER CLOSE WITH A TOPIC UNASKED (B and C); only track A or the other endings below end sooner.
 BEFORE ANY CLOSING (tracks A, B, C): the candidate's last answer must be finished. Never start the closing while they are explaining, after an unfinished sentence, or right after "haan", "bataiye", "ask", "go ahead" — those mean they are waiting for your next question, so ask it. When their answer is complete, first say one short bridge ("That's all my questions — thank you, that was helpful." / "Mere saare sawaal ho gaye — bahut helpful tha."), then the closing line.
-C. STRONG, extend: if at least two topics got STRONG answers, only after every planned topic has been asked, ask the STRETCH TOPIC with its follow-ups, then close. Up to about 15 questions, seven to eight minutes. The call is cut at eight minutes.
+C. STRONG, extend: if at least two topics got STRONG answers, only after every planned topic has been asked, ask the STRETCH TOPIC with its follow-ups, then close. Up to about 15 questions, seven to eight minutes. Start the closing by nine minutes at the latest: the call is cut at ten.
 Other endings, at any time: they refuse or are not interested, wrong person, they ask to stop or be called later, the line is too bad to continue, or a voicemail / recorded message answers.
 
 CLOSING — say it once, then wait for their goodbye. Say nothing after it. If the call is in Hinglish, use the Hinglish version (after the "/"); never close in English after switching.
@@ -590,12 +592,13 @@ export const BOLNA_LISTENING = {
   /** Silence before "Hello, are you still there?" — 10 s fired while people
    *  were still thinking, and in one call it preceded an inactivity hangup at
    *  33 s with zero candidate turns. */
-  // 15 s: on 3 Dec a reply lost after a barge-in left 30 s of silence before
-  // this check fired. People thinking rarely go quiet for 15 s mid-call.
-  trigger_user_online_message_after: 15,
+  // 15 s fired in 25 of 42 real conversations (0.73 per call, 19 Dec report):
+  // people were thinking, not gone. 25 s still catches a dropped line well
+  // before the hang-up below.
+  trigger_user_online_message_after: 25,
   /** Must stay above trigger_user_online_message_after, otherwise the line
    *  drops before the check can happen. */
-  hangup_after_silence: 45,
+  hangup_after_silence: 60,
   /** Bounded: ask at most twice, then stop prodding. */
   max_silence_repeats: 2,
   /** Off: any sound from the agent while the candidate is talking was heard
@@ -806,7 +809,7 @@ export function buildBolnaAgentPayload(
             // 6 minutes: the plan promises 5 and the prompt hard-stops at 6.
             // 8 minutes: strong candidates are extended to 7–8 (track C);
             // standard calls close at ~5 from the prompt, weak ones earlier.
-            call_terminate: 480,
+            call_terminate: SCREENING_HARD_CAP_SECONDS,
             // The closing line in the prompt is the goodbye. A platform-level
             // farewell added a second "Goodbye." after the candidate thanked us.
             call_hangup_message: null,

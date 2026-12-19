@@ -64,6 +64,25 @@ test("follow-ups that refer back to the answer are accepted", () => {
   assert.equal(r.plan.topics[0].digs.length, 3)
 })
 
+// 19 Dec report: "which one / how many" follow-ups only → 27% recall questions,
+// 35% of answers three words or fewer. A follow-up about THEIR case may ask how.
+test("a follow-up may ask how they handled it; a topic's opening ask still may not", () => {
+  const plan = JSON.parse(JSON.stringify(geminiLikePlan))
+  const t0 = plan.topics[0]
+  t0.digs = [
+    { key: "handling", prompt: "Us delay ko aapne kaise handle kiya?", prompt_en: "How did you handle that delay?" },
+    ...t0.digs.slice(1),
+  ]
+  const ok = validateInterviewPlan(plan, { clientNames: [], allowedText: "" })
+  assert.ok(ok.plan.topics[0].digs.some((d) => d.key === "handling"), ok.warnings.join("\n"))
+
+  const bad = JSON.parse(JSON.stringify(geminiLikePlan))
+  bad.topics[0].ask_en = "How did you plan dispatch in your last role?"
+  bad.topics[0].ask = "Pichle role mein dispatch kaise plan kiya?"
+  const r = validateInterviewPlan(bad, { clientNames: [], allowedText: "" })
+  assert.ok([...r.errors, ...r.warnings].some((e) => /process question/.test(e)))
+})
+
 test("one bad dig is dropped instead of rejecting the plan", () => {
   const r = validateInterviewPlan(geminiLikePlan, { clientNames: [], allowedText: "" })
   const pm = r.plan.topics.find((t) => t.id === "pm")!
@@ -107,7 +126,9 @@ test("live payload: voicemail on, no platform goodbye, patient listening", () =>
   const task = p.agent_config.tasks[0]
   assert.equal(task.task_config.voicemail, true)
   assert.equal(task.task_config.call_hangup_message, null)
-  assert.equal(task.task_config.call_terminate, 480)
+  assert.equal(task.task_config.call_terminate, 600)
+  assert.ok(task.task_config.trigger_user_online_message_after >= 25, "do not prod people who are thinking")
+  assert.doesNotMatch(BOLNA_MASTER_PROMPT, /normal day look like\?"/)
   assert.notEqual(task.task_config.backchanneling, true, "no agent sounds while the candidate talks")
   assert.equal(task.tools_config.transcriber.model, "flux-general-multi")
   assert.equal(task.tools_config.transcriber.eot_timeout_ms, 3000)
