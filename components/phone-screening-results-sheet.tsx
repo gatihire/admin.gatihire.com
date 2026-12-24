@@ -447,7 +447,15 @@ export function PhoneScreeningResultsSheet({
       audio.removeEventListener("loadedmetadata", onLoadedMetadata)
       audio.removeEventListener("ended", onEnded)
     }
-  }, [data?.recording_url])
+    // The <audio> element only exists while the Recording tab is showing.
+  }, [data?.recording_url, activeTab, selectedCallIndex, audioError])
+
+  useEffect(() => {
+    setAudioError(false)
+    setIsPlaying(false)
+    setAudioProgress(0)
+    setAudioDuration(0)
+  }, [selectedCallIndex, activeTab])
 
   const togglePlayPause = () => {
     const audio = audioRef.current
@@ -750,7 +758,12 @@ export function PhoneScreeningResultsSheet({
   const selectedTranscripts = (selectedCall?.transcripts && selectedCall.transcripts.length)
     ? selectedCall.transcripts
     : (selectedCall?.is_current ? (d.transcripts || []) : parseTranscriptSegments(selectedCall?.transcript_raw))
-  const selectedRecordingUrl = selectedCall?.recording_url || (selectedCall?.is_current ? d.recording_url : null)
+  // Played through our own route: Bolna's links need our API key.
+  const selectedRecordingUrl = (selectedCall?.recording_url || (selectedCall?.is_current ? d.recording_url : null))
+    ? `/api/phone-screening/participants/${participantId}/recording${
+        selectedCall?.bolna_execution_id ? `?execution_id=${encodeURIComponent(selectedCall.bolna_execution_id)}` : ""
+      }`
+    : null
   const selectedAnswers = (selectedCall?.answers && selectedCall.answers.length) ? selectedCall.answers : (selectedCall?.is_current ? (d.answers || []) : [])
   const selectedCls = selectedCall?.classification_outcome || parseVerdictObj(selectedCall?.verdict_json)?._classification_outcome
   const selectedIncomplete = !!(selectedCall?.call_is_partial || selectedCall?.status === "failed_partial" || selectedCls === "not_screened" || selectedCls === "incomplete" || selectedCls === "interrupted" || selectedCall?.bolna_status === "stopped" || selectedCall?.bolna_status === "canceled" || (selectedCall?.is_current && isIncompleteScreening))
@@ -1554,8 +1567,7 @@ export function PhoneScreeningResultsSheet({
                     </div>
                   ) : (
                     <div className="space-y-4">
-                      {/* Hidden audio element. Bolna URLs are 307s to signed S3
-                          objects, so a stale one fails to load — surface that
+                      {/* Hidden audio element. If the file can't be loaded, say so
                           instead of leaving a dead play button. */}
                       <audio
                         ref={audioRef}
@@ -1568,14 +1580,13 @@ export function PhoneScreeningResultsSheet({
                         <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/60 text-xs text-amber-900 space-y-2">
                           <p className="font-semibold flex items-center gap-1.5">
                             <AlertTriangle className="h-3.5 w-3.5" />
-                            This recording link is no longer valid
+                            The recording could not be loaded
                           </p>
                           <p>
-                            Bolna stores recordings behind signed, expiring S3 URLs. The transcript
-                            and the AI screening summary below are unaffected.
+                            The transcript and the AI screening summary are unaffected.
                           </p>
-                          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={refreshRecording} disabled={refreshingRecording}>
-                            {refreshingRecording ? "Refreshing…" : "Refresh recording from Bolna"}
+                          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setAudioError(false)}>
+                            Try again
                           </Button>
                         </div>
                       ) : (
@@ -1623,13 +1634,13 @@ export function PhoneScreeningResultsSheet({
 
                         <div className="flex gap-2">
                           <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5 flex-1" asChild>
-                            <a href={selectedRecordingUrl || data.recording_url || "#"} target="_blank" rel="noopener noreferrer">
+                            <a href={selectedRecordingUrl || "#"} target="_blank" rel="noopener noreferrer">
                               <Download className="h-3.5 w-3.5" />
                               Download
                             </a>
                           </Button>
                           <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5 flex-1" asChild>
-                            <a href={selectedRecordingUrl || data.recording_url || "#"} target="_blank" rel="noopener noreferrer">
+                            <a href={selectedRecordingUrl || "#"} target="_blank" rel="noopener noreferrer">
                               <ExternalLink className="h-3.5 w-3.5" />
                               Open
                             </a>

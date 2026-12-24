@@ -19,9 +19,34 @@ export type ArchiveResult =
   | { ok: true; status: "archived" | "already_archived"; path: string; bytes?: number }
   | { ok: false; status: "no_recording" | "not_found" | "download_failed" | "upload_failed"; error: string }
 
+/**
+ * Since 22 Dec 2026 Bolna's /recordings/call/{id} links answer 401 without our
+ * API key; with it they 307 to a short-lived signed S3 URL. Resolve that hop
+ * here so the key only ever goes to Bolna, never to S3 or a browser.
+ */
+export async function resolveRecordingUrl(url: string): Promise<{ url: string } | { error: string }> {
+  try {
+    const parsed = new URL(url)
+    if (parsed.origin !== "https://api.bolna.ai") return { url }
+    const res = await fetch(url, {
+      redirect: "manual",
+      headers: { Authorization: `Bearer ${process.env.BOLNA_API_KEY || ""}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    })
+    const location = res.headers.get("location")
+    if (res.status >= 300 && res.status < 400 && location) return { url: new URL(location, url).toString() }
+    return { error: `Bolna recording link: HTTP ${res.status}` }
+  } catch (err: any) {
+    return { error: err?.message || "could not resolve recording link" }
+  }
+}
+
 async function download(url: string): Promise<{ buf: Buffer; type: string } | { error: string }> {
   try {
-    const res = await fetch(url, { redirect: "follow" })
+    const resolved = await resolveRecordingUrl(url)
+    if ("error" in resolved) return resolved
+    const res = await fetch(resolved.url, { redirect: "follow" })
     if (!res.ok) return { error: `HTTP ${res.status}` }
     const type = res.headers.get("content-type") || "audio/mpeg"
     if (/text\/html|application\/(json|xml)/i.test(type)) return { error: `unexpected content-type ${type}` }
@@ -98,6 +123,24 @@ export async function signedRecordingUrl(participantId: string, ttlSeconds = 600
     return null
   }
   return data?.signedUrl || null
+}
+
+/**
+ * Playable link for one specific call. Bolna first; our own copy only when it
+ * is of that same call (one copy is kept per participant, and it can be of an
+ * earlier attempt).
+ */
+export async function playableRecordingUrl(participantId: string, recordingUrl: string): Promise<string | null> {
+  const resolved = await resolveRecordingUrl(recordingUrl)
+  if ("url" in resolved) return resolved.url
+  logger.warn("Recording not available from Bolna, trying our copy", { participantId, error: resolved.error })
+  const { data: row } = await supabaseAdmin
+    .from("call_recordings")
+    .select("source_url")
+    .eq("participant_id", participantId)
+    .maybeSingle()
+  if (!row || row.source_url !== recordingUrl.split("?")[0]) return null
+  return signedRecordingUrl(participantId)
 }
 
 function workerUrl(): string {

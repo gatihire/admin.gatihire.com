@@ -23,9 +23,12 @@ async function main() {
   const todo = (rows || []).filter((r: any) => !archived.has(r.id))
   console.log(`${todo.length} recordings to archive (last ${days} days)`)
   const tally: Record<string, number> = {}
-  for (const r of todo) {
-    const res = await archiveRecording(r.id)
-    tally[res.status] = (tally[res.status] || 0) + 1
+  for (let i = 0; i < todo.length; i += 6) {
+    await Promise.all(todo.slice(i, i + 6).map(async (r: any) => {
+      const res = await archiveRecording(r.id)
+      tally[res.status] = (tally[res.status] || 0) + 1
+      if (!res.ok) console.log(r.id, res.status, res.error)
+    }))
   }
   console.log(tally)
 }
