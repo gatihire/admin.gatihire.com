@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server"
 import { verifySignatureAppRouter } from "@upstash/qstash/nextjs"
 import { supabaseAdmin } from "@/lib/supabase"
 import { getWhatsAppService } from "@/lib/whatsapp"
-import { placeCallImmediately, MAX_TOTAL_CALL_ATTEMPTS } from "@/lib/scheduled-call"
+import { placeCallImmediately, scheduleOutreachFollowup, MAX_TOTAL_CALL_ATTEMPTS } from "@/lib/scheduled-call"
+import { isWithinSystemCallingHours, nextSystemCallingStart } from "@/lib/call-gate-policy"
+import { sendPreCallReminder } from "@/lib/call-reminders"
+import { cxEnabled } from "@/lib/cx-flags"
 import { logger } from "@/lib/logger"
 
 export const runtime = "nodejs"
@@ -15,6 +18,10 @@ async function handler(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}))
     const participantId = String(body?.participantId || "")
+    if (participantId && body?.action === "precall") {
+      const result = await sendPreCallReminder(participantId, String(body?.callAt || ""), Number(body?.minutes) || 10)
+      return NextResponse.json({ success: result.sent, skipped: !result.sent, reason: result.reason })
+    }
     const action = body?.action === "escalate" ? "escalate" : "nudge"
 
     if (!participantId) {
@@ -24,9 +31,9 @@ async function handler(request: NextRequest) {
     const { data: participant, error: partError } = await supabaseAdmin
       .from("phone_screening_participants")
       .select(`
-        id, status, outreach_nudge_count, campaign_id, call_attempts,
+        id, status, outreach_nudge_count, campaign_id, call_attempts, job_id, candidate_id,
         candidates: candidate_id (id, name, phone),
-        jobs: job_id (id, title, city)
+        jobs: job_id (id, title, city, status, client_name)
       `)
       .eq("id", participantId)
       .maybeSingle()
@@ -41,12 +48,21 @@ async function handler(request: NextRequest) {
       outreach_nudge_count: number
       campaign_id: string
       call_attempts: number
+      job_id?: string | null
+      candidate_id?: string | null
       candidates?: { id: string; name?: string | null; phone?: string | null } | null
-      jobs?: { id: string; title?: string | null; city?: string | null } | null
+      jobs?: { id: string; title?: string | null; city?: string | null; status?: string | null; client_name?: string | null } | null
     }
 
     // Candidate already engaged (replied / scheduled / called) → no-op.
-    if (row.status !== "whatsapp_sent" && row.status !== "whatsapp_delivered" && row.status !== "whatsapp_read") {
+    // Someone sent the details form is waiting too: their reminders were queued
+    // and then skipped here, so nobody was ever reminded.
+    const cx = cxEnabled("recovery", { jobId: row.job_id, candidateId: row.candidate_id })
+    if (cx && row.jobs?.status && row.jobs.status.toLowerCase() !== "open") {
+      return NextResponse.json({ success: false, skipped: true, reason: "Job closed" })
+    }
+    const waitingOnForm = cx && row.status === "info_requested"
+    if (!waitingOnForm && row.status !== "whatsapp_sent" && row.status !== "whatsapp_delivered" && row.status !== "whatsapp_read") {
       return NextResponse.json({ success: false, skipped: true, reason: `Participant advanced (${row.status})` })
     }
 
@@ -65,6 +81,15 @@ async function handler(request: NextRequest) {
 
     const candidate = row.candidates
     const job = row.jobs
+
+    // At night, wait for morning. The call was refused by the calling-hours
+    // rule and the candidate was parked for a human instead.
+    const wantsCall = action === "escalate" || (row.outreach_nudge_count || 0) >= maxNudgeCount
+    if (cx && wantsCall && !isWithinSystemCallingHours(new Date())) {
+      const morning = nextSystemCallingStart(new Date())
+      const later = await scheduleOutreachFollowup(participantId, "escalate", (morning.getTime() - Date.now()) / 1000 + 600)
+      if (later.scheduled) return NextResponse.json({ success: true, deferred: true, until: morning.toISOString() })
+    }
 
     if (action === "nudge") {
       // Respect per-job max nudge count
@@ -103,7 +128,7 @@ async function handler(request: NextRequest) {
         phoneNumber: candidate.phone,
         candidateName: candidate.name || "",
         jobTitle: job?.title || "",
-        companyName: "",
+        companyName: cx ? job?.client_name || "" : "",
         location: job?.city || "",
       })
 
@@ -140,6 +165,11 @@ async function handler(request: NextRequest) {
       if (placed.success) {
         logger.info("Outreach escalated to an AI screening call", { participantId })
         return NextResponse.json({ success: true, escalated: true, callPlaced: true })
+      }
+      // Refused by our own rules or a provider outage: the guard has written the
+      // reason, or the watchdog places the call when the hold ends.
+      if (cx && ["not_callable", "dial_blocked", "provider_paused", "already_calling", "already_booked"].includes(String(placed.reason))) {
+        return NextResponse.json({ success: true, escalated: false, deferred: true, reason: placed.reason })
       }
       logger.warn("Escalation could not place a call — falling back to a human", {
         participantId,

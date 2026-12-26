@@ -1,3 +1,6 @@
+import { cxAnyEnabled, cxEnabled } from "@/lib/cx-flags"
+import type { NotCallableReason } from "@/lib/callable"
+import { BOLNA_HANGUP_PROMPT_V2, BOLNA_MASTER_PROMPT_V2, BOLNA_WELCOME_MESSAGE_V2, SCREENING_HARD_CAP_SECONDS_V2 } from "@/lib/bolna-prompt-v2"
 import { logger } from "@/lib/logger"
 import { toE164 } from "./phone"
 import type { DialActor, DialBlockReason } from "./call-gate-policy"
@@ -28,7 +31,7 @@ export function agentIdForRecipient(e164: string): string | undefined {
 
 /** Both agents, for execution lookups that must find a call on either. */
 export function allBolnaAgentIds(): string[] {
-  return [process.env.BOLNA_AGENT_ID, internationalAgentId()].filter(
+  return [process.env.BOLNA_AGENT_ID, internationalAgentId(), process.env.BOLNA_AGENT_ID_CANARY].filter(
     (id, i, a): id is string => !!id && a.indexOf(id) === i
   )
 }
@@ -75,6 +78,7 @@ export type BolnaFailureKind =
   | "provider_error"   // 5xx, timeout, rate limit — worth retrying
   | "rejected"         // any other refusal
   | "dial_blocked"     // our own phone-number gate refused it; nothing was sent
+  | "not_callable"     // this person must not be called for this job (lib/callable.ts)
 
 export interface BolnaCallResult {
   success: boolean
@@ -86,6 +90,8 @@ export interface BolnaCallResult {
   httpStatus?: number
   /** Set when kind is "dial_blocked". */
   blocked?: { reason: DialBlockReason; retryAfter: Date | null }
+  /** Set when kind is "not_callable"; the row has already been updated. */
+  notCallable?: { reason: NotCallableReason; handToHr: boolean }
 }
 
 const CREDIT_PATTERN =
@@ -131,7 +137,7 @@ export function classifyPlacementFailure(
 export async function placeBolnaCall(params: BolnaCallParams): Promise<BolnaCallResult> {
   const { apiKey, fromNumber } = getConfig()
   const recipient = toE164(params.to)
-  const agentId = agentIdForRecipient(recipient)
+  let agentId = agentIdForRecipient(recipient)
 
   logger.info("placeBolnaCall called", { 
     to: params.to, 
@@ -154,6 +160,38 @@ export async function placeBolnaCall(params: BolnaCallParams): Promise<BolnaCall
   if (!recipient) {
     logger.error("Invalid phone number", { to: params.to, recipient })
     return { success: false, error: "Invalid phone number", kind: "invalid_number", retryable: false }
+  }
+
+  // May this person be called for this job at all? Checked before the phone
+  // gate so a refusal does not use up one of the day's dials.
+  let userData = params.userData
+  if (params.participantId && cxAnyEnabled()) {
+    try {
+      const { guardPlacement, recordNotCallable } = await import("./call-guard")
+      const guard = await guardPlacement({ participantId: params.participantId, phoneE164: recipient, actor: params.actor || "system" })
+      if (guard && !guard.decision.ok) {
+        await recordNotCallable(params.participantId, guard.decision)
+        logger.warn("Call refused", { participantId: params.participantId, reason: guard.decision.reason })
+        return {
+          success: false,
+          error: guard.decision.message,
+          kind: "not_callable",
+          retryable: false,
+          notCallable: { reason: guard.decision.reason, handToHr: guard.decision.handToHr },
+        }
+      }
+      const canary = process.env.BOLNA_AGENT_ID_CANARY
+      if (guard && canary && recipient.startsWith("+91") && cxEnabled("conversation", guard)) {
+        const [{ withCallVariables }, { planTextForV2 }] = await Promise.all([import("./call-opening"), import("./bolna-prompt-v2")])
+        agentId = canary
+        userData = withCallVariables({ ...params.userData, interview_plan: planTextForV2(params.userData?.interview_plan) }, recipient)
+      }
+    } catch (err: any) {
+      // Not knowing whether someone opted out is a reason not to ring them. It
+      // is transient, so the row's own clock tries again.
+      logger.error("Call guard unavailable; call not placed", { participantId: params.participantId, error: err?.message })
+      return { success: false, error: "Could not check the do-not-call list. Try again in a few minutes.", kind: "provider_error", retryable: true }
+    }
   }
 
   // One gate per phone number, whatever row, campaign or path asked. A refusal
@@ -190,7 +228,7 @@ export async function placeBolnaCall(params: BolnaCallParams): Promise<BolnaCall
     // dials 8 am – 9 pm IST only). The provider must never reschedule on its
     // own: a call the gate allowed rings now.
     bypass_call_guardrails: true,
-    user_data: params.userData,
+    user_data: userData,
   }
   if (params.fromNumber || fromNumber) {
     body.from_phone_number = toE164(params.fromNumber || fromNumber || "")
@@ -728,11 +766,13 @@ function buildTranscriber(deepgramLanguage: string, mode: BolnaAgentLanguage, in
  */
 export function buildBolnaAgentPayload(
   webhookBase: string,
-  opts?: { agentName?: string; language?: BolnaAgentLanguage; international?: boolean }
+  opts?: { agentName?: string; language?: BolnaAgentLanguage; international?: boolean; version?: "v1" | "v2" }
 ) {
+  // v2 is the canary conversation (lib/bolna-prompt-v2.ts), India only.
+  const v2 = opts?.version === "v2" && opts?.international !== true
   const international = opts?.international === true
   const language: BolnaAgentLanguage = opts?.language || "hinglish"
-  const welcome = language === "english" ? BOLNA_WELCOME_MESSAGE : BOLNA_WELCOME_MESSAGE_HINGLISH
+  const welcome = v2 ? BOLNA_WELCOME_MESSAGE_V2 : language === "english" ? BOLNA_WELCOME_MESSAGE : BOLNA_WELCOME_MESSAGE_HINGLISH
   // "en" + hinglish_mode is what the live agent ran on 2 Dec, and it
   // transcribed English answers cleanly. "hi" turned English domain words into
   // noise. Code-switched Hindi still comes through via hinglish_mode.
@@ -742,7 +782,7 @@ export function buildBolnaAgentPayload(
     agent_config: {
       // "LIVE" in the name: the Bolna account also holds test and unused agents,
       // and HR could not tell which one places the calls (19 Dec).
-      agent_name: opts?.agentName || (international ? "LIVE · Screening International (non-+91, English)" : "LIVE · Screening India (Ayush)"),
+      agent_name: opts?.agentName || (international ? "LIVE · Screening International (non-+91, English)" : v2 ? "CANARY · Screening India v2 (Ayush)" : "LIVE · Screening India (Ayush)"),
       agent_welcome_message: welcome,
       webhook_url: `${webhookBase}/api/bolna/webhook/execution`,
       // No provider-side calling window. Bolna otherwise falls back to a
@@ -811,7 +851,7 @@ export function buildBolnaAgentPayload(
             // 6 minutes: the plan promises 5 and the prompt hard-stops at 6.
             // 8 minutes: strong candidates are extended to 7–8 (track C);
             // standard calls close at ~5 from the prompt, weak ones earlier.
-            call_terminate: SCREENING_HARD_CAP_SECONDS,
+            call_terminate: v2 ? SCREENING_HARD_CAP_SECONDS_V2 : SCREENING_HARD_CAP_SECONDS,
             // The closing line in the prompt is the goodbye. A platform-level
             // farewell added a second "Goodbye." after the candidate thanked us.
             call_hangup_message: null,
@@ -837,7 +877,7 @@ export function buildBolnaAgentPayload(
             // said goodbye. Without this the only endings are silence or the
             // 6-minute cap, which is why a finished call kept running.
             hangup_after_LLMCall: true,
-            call_cancellation_prompt: BOLNA_HANGUP_PROMPT,
+            call_cancellation_prompt: v2 ? BOLNA_HANGUP_PROMPT_V2 : BOLNA_HANGUP_PROMPT,
             // The goodbye must play through; if it were interruptible, a
             // candidate's "thanks" could cancel the hangup and reopen the call.
             interruptible_hangup_message: false,
@@ -847,7 +887,7 @@ export function buildBolnaAgentPayload(
     },
     agent_prompts: {
       task_1: {
-        system_prompt: international ? BOLNA_MASTER_PROMPT_INTERNATIONAL : BOLNA_MASTER_PROMPT,
+        system_prompt: v2 ? BOLNA_MASTER_PROMPT_V2 : international ? BOLNA_MASTER_PROMPT_INTERNATIONAL : BOLNA_MASTER_PROMPT,
       },
     },
   }

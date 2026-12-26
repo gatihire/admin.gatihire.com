@@ -393,6 +393,8 @@ export interface PlaceCallResult {
    *  exhausted budget apart from a duplicate dial or a provider rejection. */
   reason?:
     | "dial_blocked"
+    /** This person must not be called for this job (lib/callable.ts). */
+    | "not_callable"
     | "attempt_cap"
     | "already_calling"
     | "already_booked"
@@ -849,6 +851,10 @@ export async function placeCallForParticipant(
     participantId,
   })
 
+  if (result.kind === "not_callable") {
+    return { success: false, skipped: true, reason: "not_callable", error: result.error }
+  }
+
   if (result.kind === "dial_blocked") {
     // Our own phone gate refused: nothing was dialled, so this is neither a
     // provider failure nor an attempt. Move this row's clock past the hold, or
@@ -1085,6 +1091,12 @@ async function callEligibilityGate(
   if (!data) return { allowed: false, reason: "participant not found", status: null }
 
   const ctx = (data.screening_context || {}) as Record<string, any>
+  // We rang them, missed or lost them, and offered these slots ourselves
+  // (lib/call-recovery.ts). Without this, "Call Now" on a missed-call message
+  // was refused whenever the call had been placed without a slot offer.
+  if (ctx.redialOfferedAt && !(data.status && HOLD_STATUSES.includes(data.status))) {
+    return { allowed: true, reason: "slot offered after a call", status: data.status }
+  }
   const clearance = clearanceFromContext(ctx, data.status)
   if (!clearance.cleared) return { allowed: false, reason: clearance.reason, status: data.status }
 
@@ -1430,6 +1442,11 @@ export async function scheduleOrPlaceCall(
       error: bookErr.message,
     })
     return { success: false, scheduled: false, error: `Could not schedule call: ${bookErr.message}` }
+  }
+
+  if (result.scheduled) {
+    const { schedulePreCallReminders } = await import("@/lib/call-reminders")
+    await schedulePreCallReminders(participantId, new Date(dueAt)).catch(() => {})
   }
 
   return { success: false, scheduled: result.scheduled, error: result.error }

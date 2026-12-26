@@ -63,7 +63,7 @@ export async function POST(request: NextRequest) {
           { status: 409 }
         )
       }
-      if (reason === "dial_blocked") {
+      if (reason === "dial_blocked" || reason === "not_callable") {
         // Our phone gate held it (dialled minutes ago / daily cap). Not a fault.
         return NextResponse.json(base, { status: 409 })
       }

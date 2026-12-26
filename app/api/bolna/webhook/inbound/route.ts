@@ -231,6 +231,11 @@ export async function POST(request: NextRequest) {
       participantId: participant.id,
     })
 
+    if (result.kind === "not_callable") {
+      logger.warn("Bolna inbound: call refused", { participantId: participant.id, reason: result.notCallable?.reason })
+      return NextResponse.json({ status: "ok" })
+    }
+
     if (result.kind === "dial_blocked") {
       // Already on one of our calls, or dialled moments ago: nothing was placed
       // and the row's real state must not be overwritten with "failed".

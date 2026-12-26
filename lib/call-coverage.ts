@@ -57,7 +57,7 @@ const CANDIDATE_LINE = /^(user|candidate|human|applicant|interviewee|respondent)
 
 /** Same shape the rest of the call code parses, kept local so this module has
  *  no dependency on the execution handler (and cannot create an import cycle). */
-function parseSegments(transcript: string): Segment[] {
+export function parseSegments(transcript: string): Segment[] {
   const segments: Segment[] = []
   const lines = String(transcript || "").split("\n")
   for (let i = 0; i < lines.length; i++) {

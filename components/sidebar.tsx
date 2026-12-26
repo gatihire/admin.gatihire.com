@@ -27,6 +27,7 @@ const navItems = [
   { href: "/jd-generator", name: "JD Generator", icon: FileText, anyOf: ["jobs.post", "jobs.edit"] },
   { href: "/admin/google-candidates", name: "Google Candidates", icon: Users, anyOf: ["users.manage"] },
   { href: "/analytics", name: "My Analytics", icon: BarChart, anyOf: ["analytics.view"], isHrOnly: true },
+  { href: "/call-report", name: "Call report", icon: BarChart, anyOf: ["analytics.view"] },
   { href: "/super-admin", name: "Super Admin", icon: Shield, anyOf: ["roles.manage", "users.manage"], superAdminOnly: true },
   { href: "/admin", name: "Admin", icon: Settings, anyOf: ["export.data", "users.manage"] },
 ];

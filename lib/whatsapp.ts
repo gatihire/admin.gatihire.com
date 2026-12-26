@@ -1,6 +1,7 @@
 import { logger } from "./logger"
 import { renderTemplateBody } from "./whatsapp-template-body"
 import { toDial, toE164 } from "./phone"
+import { cxAnyEnabled } from "./cx-flags"
 
 interface WhatsAppConfig {
   phoneNumberId: string
@@ -283,6 +284,20 @@ export class WhatsAppService {
   }
 
   async sendTemplateMessage(message: TemplateMessage): Promise<SendMessageResult> {
+    // "We won't message you again" covers every template, whoever sends it.
+    if (cxAnyEnabled()) {
+      try {
+        const { getSuppression } = await import("@/lib/call-guard")
+        const why = await getSuppression(toE164(message.to))
+        if (why) {
+          return { success: false, error: why === "opted_out" ? "This person asked us not to contact them again" : "This number belongs to someone else" }
+        }
+      } catch (err: any) {
+        logger.error("Do-not-contact check failed; message not sent", { template: message.templateName, error: err?.message })
+        return { success: false, error: "Could not check the do-not-contact list" }
+      }
+    }
+
     // Use Meta API if configured
     if (this.isMetaConfigured()) {
       return this.sendViaMeta(message)

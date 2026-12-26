@@ -4,6 +4,7 @@
 // /api/jobs/[id]/juicebox/call (Juicebox outbound).
 // Preserves the exact behavior of the previous inline trigger implementation.
 
+import { cxEnabled } from "@/lib/cx-flags"
 import { supabaseAdmin } from "@/lib/supabase"
 import { placeBolnaCall } from "@/lib/bolna"
 import type { DialActor } from "@/lib/call-gate-policy"
@@ -908,10 +909,18 @@ if (i > 0 && i % WHATSAPP_BATCH_SIZE === 0) {
     if (isQuickScreen) {
       // Flow A (portal): shortlist + schedule. Info already in the apply form.
       if (flow === "portal") {
-        const shortlist = await sendShortlistMessage({
+        let shortlist = await sendShortlistMessage({
           candidate, job, client, origin, participantId,
           campaignId: campaign.id, nudgeH, escalateH,
         })
+        // No CTC or notice on file: ask for it instead of parking the candidate
+        // where nobody ever writes to them (254 people by 26 Dec).
+        if (!shortlist.sent && shortlist.error === "not enough on file to pre-screen" && cxEnabled("recovery", { jobId: job.id, candidateId: candidate.id })) {
+          shortlist = await sendDetailedInfoMessage({
+            candidate, job, client, origin, participantId,
+            campaignId: campaign.id, nudgeH, escalateH, preScreenConfig,
+          })
+        }
         if (shortlist.sent) nudgeSent++
         else {
           await supabaseAdmin
@@ -972,10 +981,18 @@ if (i > 0 && i % WHATSAPP_BATCH_SIZE === 0) {
     if (isCollectInfoFirst) {
       // Flow A (portal): shortlist + schedule (info already in the apply form).
       if (flow === "portal") {
-        const shortlist = await sendShortlistMessage({
+        let shortlist = await sendShortlistMessage({
           candidate, job, client, origin, participantId,
           campaignId: campaign.id, nudgeH, escalateH,
         })
+        // No CTC or notice on file: ask for it instead of parking the candidate
+        // where nobody ever writes to them (254 people by 26 Dec).
+        if (!shortlist.sent && shortlist.error === "not enough on file to pre-screen" && cxEnabled("recovery", { jobId: job.id, candidateId: candidate.id })) {
+          shortlist = await sendDetailedInfoMessage({
+            candidate, job, client, origin, participantId,
+            campaignId: campaign.id, nudgeH, escalateH, preScreenConfig,
+          })
+        }
         if (shortlist.sent) nudgeSent++
         else {
           await supabaseAdmin
@@ -1054,6 +1071,13 @@ if (i > 0 && i % WHATSAPP_BATCH_SIZE === 0) {
       actor: input.dialActor || "hr",
       participantId,
     })
+
+    if (result.kind === "not_callable") {
+      // The guard has already written the reason on the row.
+      failed++
+      errors.push(`${candidate.name}: ${result.error}`)
+      continue
+    }
 
     if (result.kind === "dial_blocked") {
       // Our phone gate held it: dialled minutes ago, or the daily cap. Nothing

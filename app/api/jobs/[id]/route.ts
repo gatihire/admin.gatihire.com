@@ -1,3 +1,5 @@
+import { cxAnyEnabled } from "@/lib/cx-flags"
+import { onJobClosed } from "@/lib/job-closed"
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
@@ -114,6 +116,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     // Re-opening a job (inactive -> open) is when the automatic WhatsApp nudge
     // fires. Ordinary edits of an already-open job stay silent.
     const nextStatus = String(data?.status || "").toLowerCase()
+    if (previousStatus === "open" && nextStatus && nextStatus !== "open" && cxAnyEnabled()) {
+      await onJobClosed(id).catch((e) => console.error("Closing a job: could not cancel its calls", e))
+    }
     if (previousStatus !== "open" && nextStatus === "open") {
       try {
         const scheduled = await scheduleJobAutoNudge({

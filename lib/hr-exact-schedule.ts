@@ -273,6 +273,9 @@ export async function bookHrExactSlot(input: {
     }
   }
 
+  const { schedulePreCallReminders } = await import("@/lib/call-reminders")
+  await schedulePreCallReminders(participant.id, checked.dueAt).catch(() => {})
+
   const detail = `${scheduledAtIst} IST${note ? ` · ${note}` : ""}`
   await recordHrAction(participant.id, {
     action: "schedule",

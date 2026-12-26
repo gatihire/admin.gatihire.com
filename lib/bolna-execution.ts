@@ -1,3 +1,5 @@
+import { recoverAfterCall } from "@/lib/call-recovery"
+import { sendCallRatingRequest } from "@/lib/call-rating"
 import { supabaseAdmin } from "@/lib/supabase"
 import { logger } from "@/lib/logger"
 import { evaluateCallQuality } from "@/lib/ai-learning"
@@ -1128,13 +1130,27 @@ export async function handleCompletedExecution(
     })
   }
 
+  // New journey: decide, book, and tell the candidate what happens next.
+  // Reconcile and the watchdog suppress side effects, but when our webhook was
+  // lost they are the only ones who saw this call end. The step claims the
+  // execution, so running it for a fresh call can never do it twice.
+  const endedMs = Date.parse(String(execution.updated_at || ""))
+  const justEnded = Number.isFinite(endedMs) && Date.now() - endedMs < 2 * 3600_000
+  const recovered = sideEffects || justEnded
+    ? await recoverAfterCall({ participantId, execution, classification }).catch((err: any) => {
+        logger.error("After-call step failed", { participantId, error: err?.message })
+        return false
+      })
+    : false
+
   // If the candidate requested a callback, override the status to call_scheduled
   // and schedule the re-dial via QStash.
-  if (sideEffects && (effectiveVerdict?.callback_requested || effectiveVerdict?.callback_preference_text)) {
+  if (sideEffects && !recovered && (effectiveVerdict?.callback_requested || effectiveVerdict?.callback_preference_text)) {
     const timezone = (execution.context_details?.timezone as string) || undefined
     const callbackAt = parseCallbackTime(
       effectiveVerdict.callback_time,
-      timezone || "UTC"
+      // "6 pm" means 6 pm in India. UTC put these calls 5½ hours late.
+      timezone || "Asia/Kolkata"
     )
     const callbackText =
       effectiveVerdict.callback_preference_text ||
@@ -1205,9 +1221,15 @@ export async function handleCompletedExecution(
     // Send post-call WhatsApp confirmation to candidate. A 30-second call that
     // ended before screening is not a "thank you for speaking with our AI
     // recruiter" moment — it reads as if the process finished successfully.
-    sendPostCallWhatsApp(participantId, execution.id, classification).catch((err: any) => {
-      logger.error("Async post-call WhatsApp failed", { participantId, error: err?.message })
-    })
+    // Awaited: started and left running, it was lost whenever the server stopped
+    // after replying. From 3 to 26 December, 27 of 43 finished candidates have
+    // no thank-you on record.
+    try {
+      await sendPostCallWhatsApp(participantId, execution.id, classification)
+      if (classification === "screened") await sendCallRatingRequest(participantId)
+    } catch (err: any) {
+      logger.error("Post-call WhatsApp failed", { participantId, error: err?.message })
+    }
   }
 }
 
@@ -2199,6 +2221,17 @@ export async function handleFailedExecution(
     status: "failed",
     error: execution.error_message || execution.status || undefined,
   })
+
+  // New journey: one place decides the retry and the message (lib/call-recovery.ts).
+  const recovered = await recoverAfterCall({
+    participantId: participant.id,
+    execution,
+    classification,
+  }).catch((err: any) => {
+    logger.error("After-call step failed", { participantId: participant.id, error: err?.message })
+    return false
+  })
+  if (recovered) return
 
   // If max retries reached, don't send any more WhatsApp messages
   if (maxRetriesReached) {

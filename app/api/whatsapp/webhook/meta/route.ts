@@ -1,3 +1,6 @@
+import { cxAnyEnabled, cxEnabled } from "@/lib/cx-flags"
+import { handleContactKeyword } from "@/lib/contact-preference"
+import { handleReviewText, ratingFromButton, saveCallRating } from "@/lib/call-rating"
 import { handleInterviewButton, handleInterviewFlowReply, recordInterviewWhatsAppStatus } from "@/lib/interview-whatsapp"
 import { nfmFlowToken } from "@/lib/interview-whatsapp-rules"
 import { NextRequest, NextResponse } from "next/server"
@@ -455,7 +458,11 @@ async function handleIncomingMessage(message: any, contact: any) {
   // tapped "Call Now", the write failed once, and the tap was then permanently
   // discarded — which is exactly the silent no-call this guard was meant to
   // prevent.
-  if (messageType === "interactive") {
+  if (cxAnyEnabled() && matchedByCandidatePhone && messageType === "text" && (await handleContactKeyword(participant, message.text?.body || "", replyPhone))) {
+    // STOP or START: recorded and answered there.
+  } else if (cxAnyEnabled() && matchedByCandidatePhone && messageType === "text" && (await handleReviewText(participant, message.text?.body || ""))) {
+    // Their review of the call: saved and answered there.
+  } else if (messageType === "interactive") {
     await handleInteractiveMessage(participant, message.interactive, replyPhone)
   } else if (messageType === "button") {
     // Quick-reply buttons on legacy templates arrive as their own top-level type,
@@ -525,6 +532,13 @@ async function handleIncomingMessage(message: any, contact: any) {
           updated_at: new Date().toISOString(),
         })
         .eq("id", participant.id)
+      // A voice note or a photo used to get silence. A reaction needs no answer.
+      if (replyPhone && ["audio", "image", "video", "document"].includes(messageType) && cxEnabled("recovery", { jobId: participant.job_id, candidateId: participant.candidate_id })) {
+        const { sendSessionMessage } = await import("@/lib/info-collector-v2/sender")
+        const reply = "Got it, thank you. A recruiter will look at this. If it is urgent, please also type it here."
+        const sent = await sendSessionMessage(replyPhone, reply)
+        await appendToHistory(participant.id, { at: new Date().toISOString(), kind: "attachment_ack", direction: "out", text: reply, status: sent.success ? "sent" : "failed", messageId: sent.messageId || null })
+      }
     }
   }
 
@@ -589,6 +603,11 @@ async function handleInteractiveMessage(participant: any, interactive: any, repl
   if (interactive.type === "button_reply") {
     const buttonId = interactive.button_reply.id
     const buttonTitle = interactive.button_reply.title
+    const rating = ratingFromButton(buttonId)
+    if (rating !== null) {
+      await saveCallRating(participant.id, rating)
+      return
+    }
     
     logger.info("Received button reply", { 
       participantId: participant.id, 

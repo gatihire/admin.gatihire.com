@@ -1,3 +1,4 @@
+import { cxAnyEnabled, cxEnabled } from "@/lib/cx-flags"
 import { supabaseAdmin } from "@/lib/supabase"
 import { redis } from "@/lib/redis"
 import {
@@ -499,9 +500,9 @@ export async function sweepJourney(opts?: {
   if (want.has("gone_cold")) {
     const until = new Date(Date.now() - GONE_COLD_AFTER_HOURS * 3600 * 1000).toISOString()
 
-    const { data } = await supabaseAdmin
+    let coldQuery = supabaseAdmin
       .from("phone_screening_participants")
-      .select("id, status, call_attempts, scheduled_call_at, next_retry_at, whatsapp_sent_at, updated_at, screening_context")
+      .select("id, status, call_attempts, scheduled_call_at, next_retry_at, whatsapp_sent_at, updated_at, screening_context, job_id, candidate_id, jobs: job_id (status)")
       .in("status", [
         "whatsapp_sent",
         "whatsapp_delivered",
@@ -516,10 +517,17 @@ export async function sweepJourney(opts?: {
       .eq("call_attempts", 0)
       .is("whatsapp_reply_at", null)
       .lt("updated_at", until)
-      .order("updated_at", { ascending: true })
-      .limit(MAX_PER_BUCKET)
+    // Once is enough. Without this the same rows were flagged again every 48
+    // hours, which kept month-old candidates looking like fresh work.
+    if (cxAnyEnabled()) {
+      coldQuery = coldQuery.or("screening_context->>journeyStallReason.is.null,screening_context->>journeyStallReason.neq.gone_cold")
+    }
+    const { data } = await coldQuery.order("updated_at", { ascending: true }).limit(MAX_PER_BUCKET)
 
-    for (const row of (data || []) as Row[]) {
+    for (const row of (data || []) as unknown as Row[]) {
+      const r = row as any
+      const cx = cxEnabled("recovery", { jobId: r.job_id, candidateId: r.candidate_id })
+      const closed = cx && r.jobs?.status && String(r.jobs.status).toLowerCase() !== "open"
       result.scanned++
       if (dry) {
         result.details.push({ participantId: row.id, bucket: "gone_cold", outcome: "would_flag_for_hr" })
@@ -529,8 +537,9 @@ export async function sweepJourney(opts?: {
       await updateParticipantSafely(
         row.id,
         {
-          status: "needs_manual_followup",
-          needs_manual_followup: true,
+          // A closed job needs no one's attention.
+          status: closed ? "failed" : "needs_manual_followup",
+          needs_manual_followup: !closed,
           // The reason is stored on the row so every surface that shows this
           // candidate explains WHY it is sitting there, instead of the generic
           // "flagged for a human" that hid 295 dead cases.
@@ -538,8 +547,11 @@ export async function sweepJourney(opts?: {
             ...((row as any).screening_context || {}),
             journeyStalledAt: nowIso,
             journeyStallReason: "gone_cold",
-            journeyStallNote:
-              "No WhatsApp reply and no screening call was ever placed. Too long to call cold — close this out.",
+            journeyStallNote: closed
+              ? "The job closed before we reached this candidate. Nothing to do."
+              : cx
+              ? `${row.whatsapp_sent_at ? "We messaged them and they did not reply" : "Our WhatsApp message was never sent"}. No call was placed. Call them, or close this out.`
+              : "No WhatsApp reply and no screening call was ever placed. Too long to call cold — close this out.",
           },
           updated_at: nowIso,
         },
