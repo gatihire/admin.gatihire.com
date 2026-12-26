@@ -167,7 +167,7 @@ test("if the do-not-call list cannot be read, do not dial; if it is not migrated
 test("the canary agent is used only when it exists and the switch is on", async () => {
   await dial()
   assert.equal(dialled()[0].body.agent_id, "live")
-  assert.equal(dialled()[0].body.user_data.opening_line, undefined)
+  assert.match(dialled()[0].body.user_data.opening_line, /^Hi Ravi, main Truckinzy se Ayush/)
   process.env.BOLNA_AGENT_ID_CANARY = "canary"
   await dial()
   assert.equal(dialled()[1].body.agent_id, "canary")
@@ -251,4 +251,12 @@ test("review: nobody asked, or too late, is not a review", async () => {
   for (const t of ["Thanks", "ok", "ठीक है", "🙏"]) assert.equal(readReview(t), "nothing_to_add", t)
   for (const t of ["Call me tomorrow", "kab tak result aayega", "कब बताओगे", "Is the job in Pune"]) assert.equal(readReview(t), "other", t)
   for (const t of ["Bahut accha tha", "Agent was polite", "Questions samajh nahi aaye"]) assert.equal(readReview(t), "review", t)
+})
+test("every India call carries the opening line, even with the switch off; other countries do not", async () => {
+  process.env.CX_V2 = "off"
+  await dial()
+  assert.match(dialled()[0].body.user_data.opening_line, /^Hi Ravi/)
+  assert.ok(dialled()[0].body.user_data.client_answer)
+  await (await import("../lib/bolna")).placeBolnaCall({ to: "+14155550123", userData: { job_title: "Fleet Manager" }, actor: "hr" } as any)
+  assert.equal(dialled()[1].body.user_data.opening_line, undefined)
 })

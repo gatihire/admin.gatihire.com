@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : shiftDay(istToday(), -1)
   try {
     const { from, to } = istDay(day)
-    const report = buildCallReport(await loadReportCalls(from, to), process.env.BOLNA_AGENT_ID_CANARY)
+    const report = buildCallReport(await loadReportCalls(from, to), process.env.BOLNA_AGENT_ID_CANARY || process.env.BOLNA_AGENT_ID)
     const recipient = (process.env.CALL_REPORT_TO || "").trim()
     if (request.nextUrl.searchParams.get("dry") === "1" || !recipient || !report.dials) {
       return NextResponse.json({ day, sent: false, headline: headline(report), report })

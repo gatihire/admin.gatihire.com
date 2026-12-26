@@ -34,7 +34,7 @@ export default async function CallReportPage({ searchParams }: { searchParams: P
   const days = q.days === "7" ? 7 : 1
   const report = buildCallReport(
     await loadReportCalls(istDay(shiftDay(day, 1 - days)).from, istDay(day).to),
-    process.env.BOLNA_AGENT_ID_CANARY
+    process.env.BOLNA_AGENT_ID_CANARY || process.env.BOLNA_AGENT_ID
   )
   const tab = (active: boolean) => `rounded-md border px-3 py-1.5 text-sm ${active ? "bg-foreground text-background" : ""}`
 

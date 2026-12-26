@@ -181,17 +181,20 @@ export async function placeBolnaCall(params: BolnaCallParams): Promise<BolnaCall
         }
       }
       const canary = process.env.BOLNA_AGENT_ID_CANARY
-      if (guard && canary && recipient.startsWith("+91") && cxEnabled("conversation", guard)) {
-        const [{ withCallVariables }, { planTextForV2 }] = await Promise.all([import("./call-opening"), import("./bolna-prompt-v2")])
-        agentId = canary
-        userData = withCallVariables({ ...params.userData, interview_plan: planTextForV2(params.userData?.interview_plan) }, recipient)
-      }
+      if (guard && canary && recipient.startsWith("+91") && cxEnabled("conversation", guard)) agentId = canary
     } catch (err: any) {
       // Not knowing whether someone opted out is a reason not to ring them. It
       // is transient, so the row's own clock tries again.
       logger.error("Call guard unavailable; call not placed", { participantId: params.participantId, error: err?.message })
       return { success: false, error: "Could not check the do-not-call list. Try again in a few minutes.", kind: "provider_error", retryable: true }
     }
+  }
+
+  // The India agent speaks {opening_line} first, so every call to it must carry
+  // these, whatever the switch says: without them it opens with a blank.
+  if (recipient.startsWith("+91")) {
+    const [{ withCallVariables }, { planTextForV2 }] = await Promise.all([import("./call-opening"), import("./bolna-prompt-v2")])
+    userData = withCallVariables({ ...params.userData, interview_plan: planTextForV2(params.userData?.interview_plan) }, recipient)
   }
 
   // One gate per phone number, whatever row, campaign or path asked. A refusal
@@ -768,8 +771,9 @@ export function buildBolnaAgentPayload(
   webhookBase: string,
   opts?: { agentName?: string; language?: BolnaAgentLanguage; international?: boolean; version?: "v1" | "v2" }
 ) {
-  // v2 is the canary conversation (lib/bolna-prompt-v2.ts), India only.
-  const v2 = opts?.version === "v2" && opts?.international !== true
+  // v2 (lib/bolna-prompt-v2.ts) is the live India conversation since 26 Dec.
+  // v1 is kept to roll back: scripts/sync-bolna-agent.ts hinglish v1.
+  const v2 = opts?.version !== "v1" && opts?.international !== true
   const international = opts?.international === true
   const language: BolnaAgentLanguage = opts?.language || "hinglish"
   const welcome = v2 ? BOLNA_WELCOME_MESSAGE_V2 : language === "english" ? BOLNA_WELCOME_MESSAGE : BOLNA_WELCOME_MESSAGE_HINGLISH
@@ -782,7 +786,7 @@ export function buildBolnaAgentPayload(
     agent_config: {
       // "LIVE" in the name: the Bolna account also holds test and unused agents,
       // and HR could not tell which one places the calls (19 Dec).
-      agent_name: opts?.agentName || (international ? "LIVE · Screening International (non-+91, English)" : v2 ? "CANARY · Screening India v2 (Ayush)" : "LIVE · Screening India (Ayush)"),
+      agent_name: opts?.agentName || (international ? "LIVE · Screening International (non-+91, English)" : "LIVE · Screening India (Ayush)"),
       agent_welcome_message: welcome,
       webhook_url: `${webhookBase}/api/bolna/webhook/execution`,
       // No provider-side calling window. Bolna otherwise falls back to a

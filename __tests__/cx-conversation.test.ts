@@ -47,9 +47,9 @@ test("v2 prompt: size, kept rules, every variable is supplied", () => {
   for (const v of BOLNA_MASTER_PROMPT_V2.match(/\{[a-z_]+\}/g)!) assert.ok(known.has(v) || added.has(v), `nobody fills ${v}`)
   assert.match(BOLNA_HANGUP_PROMPT_V2, /"Hello".*never a reason to end/)
 })
-test("the canary has a 10-minute cap; the live agent is unchanged", () => {
-  const v2: any = buildBolnaAgentPayload("https://x.test", { version: "v2" })
-  const v1: any = buildBolnaAgentPayload("https://x.test")
+test("the live India agent is v2 with a 10-minute cap; v1 is only for rollback", () => {
+  const v2: any = buildBolnaAgentPayload("https://x.test")
+  const v1: any = buildBolnaAgentPayload("https://x.test", { version: "v1" })
   assert.equal(v2.agent_config.tasks[0].task_config.call_terminate, 600)
   assert.equal(v1.agent_config.tasks[0].task_config.call_terminate, 480)
   assert.equal(v1.agent_prompts.task_1.system_prompt, BOLNA_MASTER_PROMPT)

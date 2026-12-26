@@ -20,12 +20,17 @@ if (!apiKey) throw new Error("BOLNA_API_KEY is not set")
 if (!agentId) throw new Error("BOLNA_AGENT_ID is not set")
 if (!webhookBase) throw new Error("PHONE_SCREENING_WEBHOOK_BASE is not set")
 
+// The India agent runs conversation v2 since 26 Dec; this script writes v1.
+if (!international && process.argv[3] !== "v1") {
+  throw new Error("Use scripts/sync-bolna-canary.ts --live. To roll back to the old conversation: sync-bolna-agent.ts hinglish v1")
+}
+
 const language = international
   ? "english"
   : (process.argv[2] as "hinglish" | "english" | undefined) || "hinglish"
 
 async function main() {
-  const payload = buildBolnaAgentPayload(webhookBase!, { language, international })
+  const payload = buildBolnaAgentPayload(webhookBase!, { language, international, version: "v1" })
 
   console.log(`Syncing agent ${agentId} (${language})…`)
   const result = await updateBolnaAgent(agentId!, {

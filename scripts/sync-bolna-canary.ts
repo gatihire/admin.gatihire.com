@@ -1,11 +1,13 @@
 /**
- * Create or update the CANARY agent (conversation v2). Never touches the live
- * agent: it refuses to run if both ids are the same.
+ * Conversation v2. --live writes it to the live India agent, after saving the
+ * current agent to a file. Without --live it works on a separate canary agent.
  *
  *   npx tsx --env-file=.env.local scripts/sync-bolna-canary.ts --check    build and check only, nothing sent
+ *   npx tsx --env-file=.env.local scripts/sync-bolna-canary.ts --live <backup.json>   update the LIVE agent
  *   npx tsx --env-file=.env.local scripts/sync-bolna-canary.ts --create   make the agent, prints its id
  *   npx tsx --env-file=.env.local scripts/sync-bolna-canary.ts            update BOLNA_AGENT_ID_CANARY
  */
+import { writeFileSync } from "node:fs"
 import { buildBolnaAgentPayload, createBolnaAgent, updateBolnaAgent } from "../lib/bolna"
 
 type Check = [string, boolean, string]
@@ -37,12 +39,22 @@ function report(list: Check[]): boolean {
 async function main() {
   const base = process.env.PHONE_SCREENING_WEBHOOK_BASE
   if (!base) throw new Error("PHONE_SCREENING_WEBHOOK_BASE is not set")
-  const payload = buildBolnaAgentPayload(base, { version: "v2" })
+  const payload = buildBolnaAgentPayload(base, { version: "v2", agentName: process.argv.includes("--live") ? undefined : "CANARY · Screening India v2 (Ayush)" })
   if (!report(checks(payload.agent_config, payload.agent_prompts.task_1.system_prompt))) process.exit(1)
   if (process.argv.includes("--check")) return
 
   const body = { agent_config: payload.agent_config, agent_prompts: payload.agent_prompts }
   let id = process.env.BOLNA_AGENT_ID_CANARY
+  const live = process.argv.includes("--live")
+  if (live) {
+    id = process.env.BOLNA_AGENT_ID
+    const backup = process.argv[process.argv.indexOf("--live") + 1]
+    if (!id || !backup) throw new Error("--live needs BOLNA_AGENT_ID and a backup file path")
+    const now = await fetch(`https://api.bolna.ai/v2/agent/${id}`, { headers: { Authorization: `Bearer ${process.env.BOLNA_API_KEY}` } })
+    if (!now.ok) throw new Error(`Could not read the live agent (HTTP ${now.status}). Nothing changed.`)
+    writeFileSync(backup, JSON.stringify(await now.json(), null, 2))
+    console.log(`Saved the current agent to ${backup}`)
+  }
   if (process.argv.includes("--create")) {
     if (id) throw new Error("BOLNA_AGENT_ID_CANARY is already set; run without --create")
     const made: any = await createBolnaAgent(body)
@@ -51,14 +63,14 @@ async function main() {
     console.log(`Created. Set BOLNA_AGENT_ID_CANARY=${id}`)
   } else {
     if (!id) throw new Error("BOLNA_AGENT_ID_CANARY is not set; run with --create first")
-    if (id === process.env.BOLNA_AGENT_ID) throw new Error("The canary id is the live agent. Stopping.")
+    if (!live && id === process.env.BOLNA_AGENT_ID) throw new Error("The canary id is the live agent. Stopping.")
     const done = await updateBolnaAgent(id, body)
     if (!done.success) throw new Error(`Update failed: ${JSON.stringify(done).slice(0, 300)}`)
   }
   // Bolna can accept a field and ignore it, so read the agent back.
-  const live: any = await (await fetch(`https://api.bolna.ai/v2/agent/${id}`, { headers: { Authorization: `Bearer ${process.env.BOLNA_API_KEY}` } })).json()
-  const config = live?.agent_config || live
-  const prompt = live?.agent_prompts?.task_1?.system_prompt || config?.agent_prompts?.task_1?.system_prompt || ""
+  const read: any = await (await fetch(`https://api.bolna.ai/v2/agent/${id}`, { headers: { Authorization: `Bearer ${process.env.BOLNA_API_KEY}` } })).json()
+  const config = read?.agent_config || read
+  const prompt = read?.agent_prompts?.task_1?.system_prompt || config?.agent_prompts?.task_1?.system_prompt || ""
   console.log("\nRead back from Bolna:")
   if (!report(checks(config, prompt))) process.exit(1)
 }
