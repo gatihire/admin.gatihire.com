@@ -8,12 +8,17 @@ import { checkFileExistsInSupabase } from "@/lib/supabase-storage-utils"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
 import { getOrAnalyzeFit } from "@/lib/candidate-fit"
 import { logger } from "@/lib/logger"
+import { findFileOwner } from "@/lib/repeat-upload"
 
 // Helper: create application + trigger fit analysis (fire-and-forget)
 function linkCandidateToJob(jobId: string, candidateId: string) {
   supabaseAdmin
     .from("applications")
-    .upsert({ job_id: jobId, candidate_id: candidateId, status: "applied" }, { onConflict: "job_id,candidate_id" })
+    .upsert({ job_id: jobId, candidate_id: candidateId, status: "applied" }, {
+      onConflict: "job_id,candidate_id",
+      // Already on this job: keep their current stage instead of resetting it.
+      ignoreDuplicates: true,
+    })
     .then(async ({ error }) => {
       if (error && error.code !== "23505") {
         logger.warn("Failed to create application", { jobId, candidateId, error: error.message })
@@ -147,8 +152,9 @@ export async function POST(request: NextRequest) {
       uploadLogId = null
     }
 
-    const existingByHash = await SupabaseCandidateService.getCandidateByFileHash(fileHash)
-    if (existingByHash) {
+    const existingByHash = await findFileOwner(supabaseAdmin, fileHash)
+    if (existingByHash?.alreadyRead) {
+      if (jobId) linkCandidateToJob(jobId, existingByHash.id)
       if (uploadLogId) {
         await supabaseAdmin
           .from('upload_logs')
@@ -450,8 +456,10 @@ export async function POST(request: NextRequest) {
       // Same ordering as the job-scoped upload route: phone is the identity
       // anchor, so a resume with a new/alternate email still merges into the
       // existing candidate instead of creating a second row for one person.
-      let duplicate = null as any
-      if (phoneToCheck) {
+      // The file is already on a profile we could not read before: fill in that
+      // profile (a second row with the same file is rejected by the database).
+      let duplicate = (existingByHash ? { id: existingByHash.id } : null) as any
+      if (!duplicate && phoneToCheck) {
         duplicate = await SupabaseCandidateService.getCandidateByPhoneE164(phoneToCheck)
       }
 
@@ -532,6 +540,23 @@ export async function POST(request: NextRequest) {
           fileUrl: fileUrl,
           fileHash,
         })
+
+        await supabaseAdmin
+          .from("candidates")
+          .update({ resume_parse_state: "parsed", resume_parse_error: null })
+          .eq("id", candidateId)
+        if (uploadLogId) {
+          await supabaseAdmin
+            .from('upload_logs')
+            .update({
+              status: 'completed',
+              result_type: 'updated',
+              candidate_id: candidateId,
+              message: 'Updated existing candidate',
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', uploadLogId)
+        }
 
         console.log("=== Existing candidate updated successfully ===")
         if (jobId) linkCandidateToJob(jobId, candidateId)

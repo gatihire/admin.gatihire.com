@@ -338,8 +338,14 @@ export function UploadSection({ jobId }: { jobId?: string }) {
       logger.info(`✅ Successfully processed: ${file.name}`)
 
       toast({
-        title: result.updatedExisting ? "Updated Existing Profile" : "New Profile Created",
-        description: `${file.name} ${result.updatedExisting ? "updated existing candidate" : "created new candidate"}`,
+        title:
+          successStatus === "duplicate"
+            ? "Already Uploaded"
+            : result.updatedExisting ? "Updated Existing Profile" : "New Profile Created",
+        description:
+          successStatus === "duplicate"
+            ? `${file.name} is already saved for ${result.duplicateInfo?.existingName || "an existing candidate"}`
+            : `${file.name} ${result.updatedExisting ? "updated existing candidate" : "created new candidate"}`,
       })
 
       if (successStatus === "created" || successStatus === "updated" || successStatus === "completed") {

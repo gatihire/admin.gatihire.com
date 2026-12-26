@@ -1079,28 +1079,6 @@ export class SupabaseCandidateService {
     }
   }
 
-  static async getCandidateByFileHash(fileHash: string): Promise<ComprehensiveCandidateData | null> {
-    try {
-      const h = (fileHash || '').trim()
-      if (!h) return null
-
-      const { data, error } = await supabase
-        .from('candidates')
-        .select('*')
-        .eq('file_hash', h)
-        .limit(1)
-
-      if (error) {
-        return null
-      }
-
-      const row = (data || [])[0]
-      return row ? this.mapRowToCandidate(row) : null
-    } catch (e) {
-      return null
-    }
-  }
-
   static async getCandidateByNameAndPhone(name: string, phone: string): Promise<ComprehensiveCandidateData | null> {
     try {
       const n = (name || '').trim()
