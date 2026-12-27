@@ -1,4 +1,4 @@
-import { istHour } from "@/lib/call-gate-policy"
+import { isWithinSystemCallingHours } from "@/lib/call-gate-policy"
 
 /**
  * The daily call analysis. Main question (founder, 26 Dec): do weak candidates
@@ -117,10 +117,8 @@ export function buildCallReport(calls: ReportCall[], canaryId?: string | null): 
       notGood: rated.filter((c) => c.rating === 1).length,
     },
     reviews: calls.filter((c) => c.review).sort((a, b) => (a.rating ?? 3) - (b.rating ?? 3)),
-    outsideHours: calls.filter((c) => {
-      const h = istHour(new Date(c.endedAt))
-      return h < 8 || h >= 22
-    }).length,
+    // By when the call began: one placed at 8:58 pm may end after nine.
+    outsideHours: calls.filter((c) => !isWithinSystemCallingHours(new Date(Date.parse(c.endedAt) - c.durationSec * 1000))).length,
   }
 }
 
