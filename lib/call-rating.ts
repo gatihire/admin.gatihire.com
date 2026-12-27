@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase"
 import { cxEnabled } from "@/lib/cx-flags"
 import { appendWhatsappHistory } from "@/lib/whatsapp-history"
 import { getWhatsAppService } from "@/lib/whatsapp"
+import { sendCxTemplate } from "@/lib/cx-templates"
 
 /** "How was the call?" WhatsApp allows three buttons, so 5 / 3 / 1. */
 const BUTTONS = [
@@ -19,7 +20,7 @@ export function ratingFromButton(id: string | null | undefined): number | null {
 export async function sendCallRatingRequest(participantId: string): Promise<void> {
   const { data } = await supabaseAdmin
     .from("phone_screening_participants")
-    .select("job_id, candidate_id, whatsapp_reply_at, screening_context, candidates: candidate_id (phone)")
+    .select("job_id, candidate_id, whatsapp_reply_at, screening_context, candidates: candidate_id (name, phone), jobs: job_id (title, client_name)")
     .eq("id", participantId)
     .maybeSingle()
   const row = data as any
@@ -27,11 +28,20 @@ export async function sendCallRatingRequest(participantId: string): Promise<void
   if (!phone || !cxEnabled("rating", { jobId: row.job_id, candidateId: row.candidate_id })) return
   const ctx = row.screening_context || {}
   if (ctx.ratingAskedAt || ctx.afterCall?.ending === "opted_out") return
-  if (!row.whatsapp_reply_at || Date.now() - Date.parse(row.whatsapp_reply_at) > 86_100_000) return
-  const body = "One quick question: how was the call with us? Your answer does not affect your application."
-  const sent = await getWhatsAppService().sendInteractiveButtons({ phoneNumber: phone, body, buttons: BUTTONS })
-  if (!sent.success) return
+  const windowOpen = !!row.whatsapp_reply_at && Date.now() - Date.parse(row.whatsapp_reply_at) <= 86_100_000
+  let body = "One quick question: how was the call with us? Your answer does not affect your application."
+  const sent: { success: boolean; messageId?: string | null; error?: string; renderedBody?: string | null } = windowOpen
+    ? await getWhatsAppService().sendInteractiveButtons({ phoneNumber: phone, body, buttons: BUTTONS })
+    : await sendCxTemplate("call_rating", { phone, candidateName: row.candidates?.name, role: row.jobs?.title, company: row.jobs?.client_name })
+  if (!windowOpen && sent.renderedBody) body = sent.renderedBody
   const now = new Date().toISOString()
+  if (!sent.success) {
+    await appendWhatsappHistory(participantId, {
+      at: now, kind: "rating_request_skipped", direction: "internal", status: "failed",
+      text: `Rating not asked: ${windowOpen ? "" : "the 24-hour WhatsApp window is closed and "}${sent.error || "the message was not sent"}.`,
+    } as any)
+    return
+  }
   await supabaseAdmin.from("phone_screening_participants").update({ screening_context: { ...ctx, ratingAskedAt: now } }).eq("id", participantId)
   await appendWhatsappHistory(participantId, { at: now, kind: "rating_request", direction: "out", text: body, status: "sent", messageId: sent.messageId || null } as any)
 }

@@ -27,6 +27,11 @@ export const CX_TEMPLATES = {
     example: ["Ravi", "Fleet Manager", "ABC Logistics", "today, 6:00 pm", "+91 80 0000 0000"],
     buttons: ["In 1 hour", "Today Evening", "Tomorrow Morning"],
   },
+  call_rating: {
+    body: "Hi {{1}}, thank you for completing your call about the {{2}} role at {{3}}. How was the call? Your answer does not affect your application.",
+    example: ["Ravi", "Fleet Manager", "ABC Logistics"],
+    buttons: ["Good", "Okay", "Not good"],
+  },
   role_closed: {
     body: "Hi {{1}}, the {{2}} role at {{3}} has closed, so we will not call at the time you booked. We will message you if another role fits.",
     example: ["Ravi", "Fleet Manager", "ABC Logistics"],
@@ -48,10 +53,16 @@ export async function sendCxTemplate(
   const clean = (s: string | null | undefined, fallback: string) => String(s || "").replace(/\s+/g, " ").trim() || fallback
   const values = [clean(clean(v.candidateName, "").split(" ")[0], "there"), clean(v.role, "open"), clean(v.company, "our client")]
   if (name === "call_back_confirmed" || name === "call_reminder") values.push(clean(v.when, "soon"))
-  if (name !== "role_closed") values.push(AI_CALLER_NUMBER)
+  if (name !== "role_closed" && name !== "call_rating") values.push(AI_CALLER_NUMBER)
   return getWhatsAppService().sendTemplateMessage({
     to: v.phone,
     templateName: name,
-    components: [{ type: "body", parameters: values.map((text) => ({ type: "text" as const, text })) }],
+    components: [
+      { type: "body", parameters: values.map((text) => ({ type: "text" as const, text })) },
+      // A template button sends back only its label unless we give it an id.
+      ...(name === "call_rating"
+        ? ["cxrate_5", "cxrate_3", "cxrate_1"].map((payload, i) => ({ type: "button" as const, sub_type: "quick_reply" as const, index: String(i), parameters: [{ type: "payload" as const, payload }] }))
+        : []),
+    ] as any,
   })
 }
