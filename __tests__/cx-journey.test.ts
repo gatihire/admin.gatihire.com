@@ -1,4 +1,4 @@
-import { test, beforeEach } from "node:test"
+import { test, beforeEach, mock } from "node:test"
 import assert from "node:assert/strict"
 
 // Real modules, fake network: every Supabase, WhatsApp, queue and Bolna request
@@ -53,6 +53,8 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
 }) as any
 
 const NOW = new Date("2026-12-26T09:30:00Z")
+// These calls happen "now", whatever day the tests run on.
+mock.timers.enable({ apis: ["Date"], now: NOW })
 beforeEach(() => {
   reqs = []; suppressed = null; tableMissing = false; dbDown = false
   process.env.CX_V2 = "on"
@@ -259,4 +261,130 @@ test("every India call carries the opening line, even with the switch off; other
   assert.ok(dialled()[0].body.user_data.client_answer)
   await (await import("../lib/bolna")).placeBolnaCall({ to: "+14155550123", userData: { job_title: "Fleet Manager" }, actor: "hr" } as any)
   assert.equal(dialled()[1].body.user_data.opening_line, undefined)
+})
+
+const interview = (n: number, close = "That's all my questions, thank you. Goodbye.", reply = "Ok, bye") => [
+  "assistant: Hi Ravi, Ayush from Truckinzy here. Good time to talk?", "user: Yes, good time",
+  ...Array.from({ length: n }, (_, i) => [`assistant: Which trip did you plan in week ${i + 1}?`, "user: I planned the Pune trip with four trucks and spoke to every driver before loading"]).flat(),
+  `assistant: ${close}`, `user: ${reply}`,
+].join("\n")
+const done = (id: string, sec: number | null, transcript: string, extra: any = {}): any => ({
+  id, status: "completed", agent_id: "live", conversation_duration: sec, updated_at: NOW.toISOString(), transcript, telephony_data: { hangup_by: "Callee", hangup_reason: "Call recipient hungup" }, ...extra,
+})
+const bodies = () => JSON.stringify(wa().map((r) => r.body))
+
+test("the first webhook has no call length: nothing is decided until the final one", async () => {
+  const t = interview(5)
+  assert.equal(await recover(done("a3", null, t)), true)
+  assert.equal(reqs.filter((r) => r.method !== "GET").length, 0, "no claim, no message, no retry")
+  await recover(done("a3", 234, t), "screened")
+  assert.equal(row.screening_context.afterCall.ending, "screened")
+  assert.equal(wa().length, 0)
+  assert.ok(!row.next_retry_at)
+  assert.equal(queued().length, 0)
+})
+test("the whole handler: early webhook then final webhook gives one thank-you and no retry", async () => {
+  const { handleCompletedExecution } = await import("../lib/bolna-execution")
+  row.call_attempts = 1
+  const t = interview(5)
+  await handleCompletedExecution("p1", { ...done("h1", null, t), status: "call-disconnected" })
+  assert.equal(reqs.filter((r) => r.method !== "GET").length, 0)
+  await handleCompletedExecution("p1", done("h1", 234, t))
+  assert.equal(row.screening_context.afterCall.ending, "screened")
+  assert.ok(!row.next_retry_at)
+  assert.doesNotMatch(bodies(), /cut off/)
+  assert.equal(row.whatsapp_history.filter((h: any) => h.kind === "post_call_message").length, 1)
+  assert.equal(row.verdict_json._call_signals.ending, "screened", "signals survive")
+  await handleCompletedExecution("p1", done("h1", 234, t))
+  assert.equal(row.verdict_json._call_signals.ending, "screened", "and survive a second pass")
+  assert.equal(row.whatsapp_history.filter((h: any) => h.kind === "post_call_message").length, 1)
+})
+test("a later pass takes back a wrong first reading, without a second message", async () => {
+  await recover(done("a4", 58, "assistant: Good time to talk?\nuser: Yes\nassistant: What do you handle?\nuser: I handle the"))
+  assert.match(bodies(), /cut off/)
+  assert.ok(row.next_retry_at)
+  const sent = wa().length
+  await recover(done("a4", 234, interview(5)), "screened")
+  assert.equal(row.next_retry_at, null)
+  assert.equal(row.scheduled_call_at, null)
+  assert.equal(row.status, "completed")
+  assert.equal(row.screening_context.afterCall.ending, "screened")
+  assert.equal(row.verdict_json._call_signals.ending, "screened")
+  assert.equal(row.screening_context.keep, "me")
+  assert.equal(wa().length, sent)
+  assert.ok(reqs.some((r) => r.method === "DELETE" && /qstash/i.test(r.url)), "queued call cancelled")
+})
+test("a time agreed out loud is the time we book", async () => {
+  await recover(done("b1", 27, [
+    "assistant: Namaste Ravi, main Ayush, Truckinzy se. Abhi baat karein?", "user: nahi thoda main idhar ko call karta hoon",
+    "assistant: Koi baat nahi. Kis time call karun?", "user: three thirty three thirty",
+    "assistant: Theek hai, 3:30 baje call karenge. WhatsApp bhi bhej raha hoon. Goodbye.",
+  ].join("\n"), { telephony_data: { hangup_by: "Plivo", hangup_reason: "end_call_tool" } }), "not_screened", { now: new Date("2026-12-26T08:47:00Z") })
+  assert.equal(row.status, "call_scheduled")
+  assert.equal(row.scheduled_call_at, "2026-12-26T10:00:00.000Z")
+  assert.equal(row.booking_source, "candidate_requested")
+  assert.ok(row.callback_preference)
+  assert.match(bodies(), /We'll call you today, 3:30 pm/)
+  assert.doesNotMatch(bodies(), /cut off/)
+})
+test("no clear time: buttons, no call booked, HR after 48 hours or at once if the message fails", async () => {
+  const { handOverIfStillWaiting } = await import("../lib/call-recovery")
+  await recover(ex("w1", "I am busy call me later"))
+  assert.equal(row.next_retry_at, null)
+  assert.equal(row.needs_manual_followup, false)
+  assert.equal(queued().length, 1)
+  assert.equal(await handOverIfStillWaiting("p1"), false)
+  assert.equal(queued().length, 2, "a day later it waits another day")
+  row.screening_context.afterCall.at = new Date(NOW.getTime() - 48 * 3600_000).toISOString()
+  assert.equal(await handOverIfStillWaiting("p1"), true)
+  assert.equal(row.needs_manual_followup, true)
+})
+test("placing a new call saves the earlier one, and a missed call does not inherit its recording", async () => {
+  const { snapshotPreviousCallAttempt } = await import("../lib/call-attempts")
+  Object.assign(row, { bolna_execution_id: "one", bolna_status: "completed", call_ended_at: "2026-12-25T08:00:00Z", recording_url: "https://r.test/1", transcript_raw: "user: hi", ai_score: 5, call_duration_seconds: 27 })
+  await snapshotPreviousCallAttempt("p1", "two")
+  assert.equal(row.screening_context.call_attempt_history[0].recording_url, "https://r.test/1")
+  await snapshotPreviousCallAttempt("p1", "two")
+  assert.equal(row.screening_context.call_attempt_history.length, 1)
+  Object.assign(row, { bolna_execution_id: "two", bolna_status: "no-answer", call_attempts: 2 })
+  await snapshotPreviousCallAttempt("p1", "three")
+  const [second, first] = row.screening_context.call_attempt_history
+  assert.equal(second.bolna_execution_id, "two")
+  assert.equal(second.recording_url, null)
+  assert.equal(second.ai_score, null)
+  assert.equal(first.ai_score, 5)
+  assert.equal(row.screening_context.keep, "me")
+})
+test("a short new call does not show an old call's score", async () => {
+  const { handleCompletedExecution } = await import("../lib/bolna-execution")
+  Object.assign(row, { ai_score: 6, ai_recommendation: "further_review", enriched_summary: { overall_verdict: "possible_fit" }, call_ended_at: "2026-11-24T13:00:00Z", last_attempt_at: "2026-12-26T09:28:00Z", call_attempts: 2 })
+  await handleCompletedExecution("p1", done("c1", 58, "assistant: Good time to talk?\nuser: Yes\nassistant: What do you handle?\nuser: Sorry"))
+  assert.equal(row.ai_score, null)
+  assert.equal(row.enriched_summary, null)
+  assert.equal(row.verdict_json._insufficient_evidence, true)
+})
+test("rating: approved template when the window is closed, and a skip is written down", async () => {
+  const { sendCallRatingRequest } = await import("../lib/call-rating")
+  row.whatsapp_reply_at = null
+  await sendCallRatingRequest("p1")
+  assert.equal(row.whatsapp_history.at(-1).kind, "rating_request_skipped")
+  process.env.CX_TEMPLATES = "on"
+  await sendCallRatingRequest("p1")
+  const t = wa().at(-1)!.body.template
+  assert.equal(t.name, "call_rating")
+  assert.deepEqual(t.components.filter((c: any) => c.type === "button").map((c: any) => c.parameters[0].payload), ["cxrate_5", "cxrate_3", "cxrate_1"])
+  assert.equal(row.whatsapp_history.at(-1).kind, "rating_request")
+})
+test("an earlier call's recording: from history, from Bolna, never someone else's", async () => {
+  const { recordingUrlForAttempt } = await import("../lib/call-attempts")
+  const real = globalThis.fetch
+  const withDialled = (to: string) => { globalThis.fetch = (async (u: any, i: any) => String(u?.url || u).includes("api.bolna.ai") ? json({ id: "old-call-1", telephony_data: { to_number: to, recording_url: "https://r.test/old" } }) : real(u, i)) as any }
+  try {
+    assert.equal(await recordingUrlForAttempt({ ...row, screening_context: { call_attempt_history: [{ bolna_execution_id: "saved-call", recording_url: "https://r.test/s" }] } }, "saved-call"), "https://r.test/s")
+    withDialled("+91 98765 43210")
+    assert.equal(await recordingUrlForAttempt(row, "old-call-1"), "https://r.test/old")
+    withDialled("+91 90000 00000")
+    assert.equal(await recordingUrlForAttempt(row, "old-call-1"), null)
+    assert.equal(await recordingUrlForAttempt(row, "../x"), null)
+  } finally { globalThis.fetch = real }
 })

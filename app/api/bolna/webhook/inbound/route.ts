@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
+import { snapshotPreviousCallAttempt } from "@/lib/call-attempts"
 import { logger } from "@/lib/logger"
 import { verifyBolnaWebhook } from "@/lib/bolna"
 import { placeBolnaCall } from "@/lib/bolna"
@@ -136,6 +137,9 @@ export async function POST(request: NextRequest) {
     }
 
     const now = new Date().toISOString()
+
+    // Before the reset below: it clears the earlier call's id.
+    await snapshotPreviousCallAttempt(participant.id)
 
     // Reset participant status for new call attempt
     const { error: updateError } = await supabaseAdmin

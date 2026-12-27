@@ -1,4 +1,6 @@
 import { recoverAfterCall } from "@/lib/call-recovery"
+import { snapshotPreviousCallAttempt } from "@/lib/call-attempts"
+import { cxEnabled } from "@/lib/cx-flags"
 import { sendCallRatingRequest } from "@/lib/call-rating"
 import { supabaseAdmin } from "@/lib/supabase"
 import { logger } from "@/lib/logger"
@@ -21,6 +23,7 @@ import { describeTemplate } from "@/lib/whatsapp-thread-shared"
 import {
   getBolnaExecution,
   findLatestExecutionByPhone,
+  isFinalExecution,
   BOLNA_TERMINAL_STATUSES,
   type BolnaExecution,
 } from "@/lib/bolna"
@@ -489,6 +492,32 @@ function hasSubstantiveInterruptedEvidence(
  * 6.0 while their card read good_fit or not_fit: the second run clobbered the
  * verdict, then its enrichment call failed and nothing repaired it.
  */
+/** Two answers of 10+ words and 60+ words in all: the least a score can rest on. */
+export function hasScorableEvidence(transcript: string): boolean {
+  const answers = transcriptToSegments(transcript)
+    .filter((s) => s.speaker === "candidate" && s.text)
+    .map((s) => s.text.trim().split(/\s+/).filter(Boolean).length)
+  return answers.filter((n) => n >= 10).length >= 2 && answers.reduce((a, b) => a + b, 0) >= 60
+}
+
+/**
+ * The row still holds an earlier call's result: that call ended before the
+ * latest one was placed. Its score must not show as this call's score.
+ */
+export function resultIsFromEarlierCall(row: { call_ended_at?: string | null; last_attempt_at?: string | null } | null): boolean {
+  const ended = Date.parse(String(row?.call_ended_at || ""))
+  const placed = Date.parse(String(row?.last_attempt_at || ""))
+  return Number.isFinite(ended) && Number.isFinite(placed) && ended < placed
+}
+
+/** The after-call step runs once per call; a second pass must not erase what it recorded. */
+function keepCallSignals(patch: Record<string, unknown>, stored: any, executionId: string | null | undefined): void {
+  const signals = stored?.verdict_json?._call_signals
+  const vj = patch.verdict_json
+  if (!signals || !executionId || stored?.screening_context?.recoveredExecutionId !== executionId) return
+  if (vj && typeof vj === "object" && !Array.isArray(vj)) patch.verdict_json = { ...vj, _call_signals: signals }
+}
+
 async function hasRealVerdictAlready(participantId: string): Promise<boolean> {
   const { data } = await supabaseAdmin
     .from("phone_screening_participants")
@@ -585,100 +614,6 @@ function applyCoverageScoreBlock(
   patch.ai_summary = "Screening incomplete — the call closed before the plan was covered. No score was given."
 }
 
-type CallAttemptSnapshot = {
-  attempt: number
-  bolna_execution_id: string | null
-  status: string | null
-  bolna_status: string | null
-  classification_outcome: string | null
-  call_ended_at: string | null
-  call_duration_seconds: number | null
-  recording_url: string | null
-  transcript_raw: string | null
-  ai_score: number | null
-  ai_recommendation: string | null
-  ai_summary: string | null
-  verdict_json: any
-  hangup_by: string | null
-  call_hangup_reason: string | null
-  call_disconnect_reason: string | null
-  call_is_partial?: boolean | null
-}
-
-function extractClassificationFromVerdict(vj: any): string | null {
-  if (!vj) return null
-  try {
-    const obj = typeof vj === "string" ? JSON.parse(vj) : vj
-    return obj?._classification_outcome || obj?.classification_outcome || null
-  } catch {
-    return null
-  }
-}
-
-async function snapshotPreviousCallAttempt(participantId: string, incomingExecutionId?: string | null): Promise<void> {
-  try {
-    const { data: p } = await supabaseAdmin
-      .from("phone_screening_participants")
-      .select("id, screening_context, verdict_json, ai_score, ai_recommendation, ai_summary, recording_url, call_duration_seconds, call_ended_at, call_hangup_reason, call_disconnect_reason, hangup_by, status, bolna_status, bolna_execution_id, call_attempts, transcript_raw, call_is_partial")
-      .eq("id", participantId)
-      .maybeSingle()
-    if (!p) return
-
-    const incoming = incomingExecutionId ? String(incomingExecutionId) : null
-    const currentExec = p.bolna_execution_id ? String(p.bolna_execution_id) : null
-    // Same execution sync/update: do not create duplicate history
-    if (incoming && currentExec && incoming === currentExec) return
-
-    // Only snapshot if there is evidence of a previous ended call/result
-    const hasPreviousResult = !!(
-      p.call_ended_at || p.recording_url || p.transcript_raw || p.verdict_json || p.ai_summary ||
-      (p.bolna_status && ["completed","failed","stopped","canceled","no-answer","busy","error","call-disconnected"].includes(String(p.bolna_status).toLowerCase()))
-    )
-    if (!hasPreviousResult) return
-
-    const ctx = (p.screening_context && typeof p.screening_context === "object" && !Array.isArray(p.screening_context))
-      ? { ...(p.screening_context as any) }
-      : {}
-    const history: CallAttemptSnapshot[] = Array.isArray(ctx.call_attempt_history) ? [...ctx.call_attempt_history] : []
-
-    // Avoid duplicating the same execution snapshot
-    if (currentExec && history.some(h => h?.bolna_execution_id && String(h.bolna_execution_id) === currentExec)) return
-
-    const attemptNum = Math.max(1, Number(p.call_attempts || 1))
-    const snapshot: CallAttemptSnapshot = {
-      attempt: attemptNum,
-      bolna_execution_id: currentExec,
-      status: p.status ?? null,
-      bolna_status: p.bolna_status ?? null,
-      classification_outcome: extractClassificationFromVerdict(p.verdict_json),
-      call_ended_at: p.call_ended_at ?? null,
-      call_duration_seconds: p.call_duration_seconds ?? null,
-      recording_url: p.recording_url ?? null,
-      transcript_raw: p.transcript_raw ?? null,
-      ai_score: p.ai_score ?? null,
-      ai_recommendation: p.ai_recommendation ?? null,
-      ai_summary: p.ai_summary ?? null,
-      verdict_json: p.verdict_json ?? null,
-      hangup_by: p.hangup_by ?? null,
-      call_hangup_reason: p.call_hangup_reason ?? null,
-      call_disconnect_reason: p.call_disconnect_reason ?? null,
-      call_is_partial: p.call_is_partial ?? null,
-    }
-
-    // Keep every dialled attempt (up to the hard cap) so HR can see that calls
-    // 1 and 2 went out even when the candidate never spoke on them.
-    history.unshift(snapshot)
-    ctx.call_attempt_history = history.slice(0, MAX_CALL_ATTEMPTS)
-
-    await supabaseAdmin
-      .from("phone_screening_participants")
-      .update({ screening_context: ctx, updated_at: new Date().toISOString() })
-      .eq("id", participantId)
-  } catch (err) {
-    logger.warn("Failed to snapshot previous call attempt", { participantId, error: (err as any)?.message })
-  }
-}
-
 export async function handleCompletedExecution(
   participantId: string,
   execution: BolnaExecution,
@@ -696,9 +631,21 @@ export async function handleCompletedExecution(
   // plan, and the score gate needs coverage.
   const { data: participantMeta } = await supabaseAdmin
     .from("phone_screening_participants")
-    .select("candidate_id, job_id, call_attempts, call_payload_json")
+    .select("candidate_id, job_id, call_attempts, call_payload_json, call_ended_at, last_attempt_at, verdict_json, screening_context")
     .eq("id", participantId)
     .single()
+
+  // The row stays "in progress", so the final webhook or the 5-minute reconcile
+  // finishes the job.
+  if (
+    cxEnabled("recovery", { jobId: participantMeta?.job_id, candidateId: participantMeta?.candidate_id }) &&
+    !isFinalExecution(execution)
+  ) {
+    logger.info("Call data is not final yet, waiting", { participantId, executionId: execution.id, status: execution.status })
+    return
+  }
+  const candidateSpoke = transcriptToSegments(transcript).some((s) => s.speaker === "candidate" && s.text?.trim())
+  const replacesEarlierResult = candidateSpoke && resultIsFromEarlierCall(participantMeta as any)
 
   const rawDuration = execution.conversation_duration ?? execution.telephony_data?.duration
   const durationForCoverage = rawDuration ? Number(rawDuration) : 0
@@ -795,6 +742,10 @@ export async function handleCompletedExecution(
     // look like it ended at repair time (that made old calls look "recent").
     call_ended_at: execution.updated_at || now,
     updated_at: now,
+  }
+  // The earlier call keeps its own result in call_attempt_history.
+  if (replacesEarlierResult) {
+    Object.assign(patch, { ai_score: null, ai_recommendation: null, ai_summary: null, enriched_summary: null })
   }
   // Flag incomplete screenings for HR follow-up (send call again / WhatsApp).
   // Voicemail and provider-retry outcomes never screened the candidate either,
@@ -939,7 +890,7 @@ export async function handleCompletedExecution(
       }
     }
 
-  } else if (transcript && !(await hasRealVerdictAlready(participantId))) {
+  } else if (transcript && (replacesEarlierResult || !(await hasRealVerdictAlready(participantId)))) {
     const fallbackPatch = await buildFallbackVerdictPatch(participantId, transcript)
     // Never let an undefined value in the fallback blob erase a field the
     // terminal handler already set (notably `status: "completed"`).
@@ -1091,6 +1042,12 @@ export async function handleCompletedExecution(
       patch.verdict_json = { _classification_outcome: classification, _hangup_by: hangupBy || null, _call_hangup_reason: hangupReason || null }
     }
   } catch {}
+  // No score, and not enough was said for one: write that down, so nothing
+  // later reads the gap as "still to be scored".
+  if (patch.ai_score == null && patch.verdict_json && !hasScorableEvidence(transcript) && !(await hasRealVerdictAlready(participantId).then((real) => real && !replacesEarlierResult))) {
+    patch.verdict_json = { ...(patch.verdict_json as Record<string, unknown>), _insufficient_evidence: true }
+  }
+  keepCallSignals(patch, participantMeta, execution.id)
   // Never swallow this: a failed write here is exactly what leaves a finished
   // call stuck as "calling now" in the portal.
   await updateParticipantSafely(participantId, patch, {
@@ -1565,8 +1522,10 @@ export async function recoverStuckScores(limit = 2): Promise<{
 
   const rows = data || []
   const stuck = rows.filter((row) => {
-    if (!scoreIsHeuristic(row.verdict_json)) return false
-    const verdict = row.verdict_json as Record<string, unknown>
+    const verdict = (row.verdict_json || {}) as Record<string, unknown>
+    // Finished, but no pass ever wrote a score or said there was too little to score.
+    const neverScored = row.status === "completed" && row.ai_score == null && verdict._classification_outcome === "screened"
+    if (!neverScored && !scoreIsHeuristic(row.verdict_json)) return false
     // An earlier pass already decided there is no evidence. Re-running would
     // rewrite that same decision every five minutes and burn a model call.
     if (verdict._insufficient_evidence === true) return false
@@ -1597,6 +1556,22 @@ export async function recoverStuckScores(limit = 2): Promise<{
       verdict?._scored_despite_interruption !== true &&
       (!!row.call_is_partial || row.status === "failed")
     const enrichment = row.enriched_summary
+
+    if (row.ai_score == null && row.status === "completed" && !scoreIsHeuristic(row.verdict_json)) {
+      const { data: said } = await supabaseAdmin
+        .from("phone_screening_participants")
+        .select("transcript_raw")
+        .eq("id", row.id)
+        .maybeSingle()
+      if (!hasScorableEvidence(String(said?.transcript_raw || ""))) {
+        await supabaseAdmin
+          .from("phone_screening_participants")
+          .update({ verdict_json: { ...(verdict ?? {}), _insufficient_evidence: true }, updated_at: new Date().toISOString() })
+          .eq("id", row.id)
+        settled++
+        continue
+      }
+    }
 
     if (enrichment && typeof enrichment === "object" && !Array.isArray(enrichment)) {
       const e = enrichment as Record<string, unknown>
@@ -1979,7 +1954,11 @@ export async function handleFailedExecution(
   participant: ParticipantRecord,
   execution: BolnaExecution
 ): Promise<void> {
-  // Snapshot previous call result before overwriting (supports "Call 1 / Call 2" history in UI)
+  if (cxEnabled("recovery", { jobId: participant.jobs?.id, candidateId: participant.candidates?.id }) && !isFinalExecution(execution)) {
+    logger.info("Call data is not final yet, waiting", { participantId: participant.id, executionId: execution.id, status: execution.status })
+    return
+  }
+  // Normally saved when the call was placed; this covers rows placed before that.
   await snapshotPreviousCallAttempt(participant.id, (execution as any)?.id || (execution as any)?.execution_id || null)
   const now = new Date().toISOString()
 
@@ -2010,7 +1989,7 @@ export async function handleFailedExecution(
       .eq("id", participant.id)
       .maybeSingle()
     const history = (fresh?.screening_context as any)?.call_attempt_history
-    const previous = Array.isArray(history) && history.length ? history[history.length - 1] : null
+    const previous = Array.isArray(history) && history.length ? history[0] : null // newest first
     repeatedBusy = String(previous?.bolna_status || "").toLowerCase() === "busy"
   }
 
@@ -2170,6 +2149,14 @@ export async function handleFailedExecution(
       if (!patch.ai_summary) patch.ai_summary = "1st screening incomplete (call ended mid-conversation). Review transcript and send call again."
     }
   } catch {}
+  if (patch.verdict_json) {
+    const { data: stored } = await supabaseAdmin
+      .from("phone_screening_participants")
+      .select("verdict_json, screening_context")
+      .eq("id", participant.id)
+      .maybeSingle()
+    keepCallSignals(patch, stored, execution.id)
+  }
   await updateParticipantSafely(participant.id, patch, {
     executionId: execution.id,
     source: "handleFailedExecution",

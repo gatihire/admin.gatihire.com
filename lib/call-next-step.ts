@@ -28,6 +28,8 @@ export interface NextStep {
   message: CandidateMessage
   suppress: "opted_out" | "wrong_person" | null
   handToHr: boolean
+  /** No call booked: they pick a time, and HR takes over after 48 hours. */
+  waitForReply?: boolean
   note: string
 }
 
@@ -59,8 +61,9 @@ export function classifyEnding(input: {
   if (s.callbackRequested) return "callback"
   if (s.notNow) return "not_now"
   if (s.candidateWords === 0) return "missed"
-  if (durationSec >= 180) return s.agentClosed ? "finished_short" : "long_cut"
-  return "cut_off"
+  // The agent said goodbye: whatever else went wrong, the call was not cut off.
+  if (s.agentClosed) return classification !== "incomplete" && durationSec >= 45 ? "screened" : "finished_short"
+  return durationSec >= 180 ? "long_cut" : "cut_off"
 }
 
 /**
@@ -103,10 +106,10 @@ export function decideNextStep(input: {
     case "already_spoke":
       return step({ message: "sorry_repeat", handToHr: true, note: "Said we have already spoken or called too often. No more automatic calls. Check earlier calls first." })
     case "callback": {
-      const at = parseCallbackPhrase(signals.callbackText || "", now)
+      const at = parseCallbackPhrase(signals.agentPromise || "", now) || parseCallbackPhrase(signals.callbackText || "", now)
       return at
         ? step({ callAt: at, message: "callback_saved", note: `Asked for a call back: "${signals.callbackText}"` })
-        : step({ callAt: again, message: "pick_time", handToHr: !again, note: `Asked to be called later without a clear time: "${signals.callbackText}"` })
+        : step({ message: "pick_time", waitForReply: true, note: `Asked to be called later without a clear time: "${signals.callbackText}". Waiting for them to choose one.` })
     }
     case "not_now":
       return step({ callAt: again, message: "pick_time", handToHr: !again, note: "Said it was not a good time." })

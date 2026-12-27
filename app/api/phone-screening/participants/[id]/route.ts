@@ -216,7 +216,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     .from("candidate_activity")
     .select("event_type, event_data, created_at")
     .eq("participant_id", id)
-    .in("event_type", ["call_attempted", "call_in_progress", "call_ended", "call_missed"])
+    .in("event_type", ["call_attempted", "call_in_progress", "call_ended", "call_completed", "call_missed"])
     .order("created_at", { ascending: true })
     .limit(200)
 
@@ -239,13 +239,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       continue
     }
     if (!bucket) continue
-    if (ev.event_type === "call_ended") {
+    if (ev.event_type === "call_ended" || ev.event_type === "call_completed") {
       bucket.ended_at = ev.created_at
       bucket.duration_seconds = d.duration_sec ?? null
       bucket.execution_id = d.execution_id ?? null
       bucket.classification_outcome = d.classification ?? null
       bucket.reason = d.hangup_reason ?? null
-      bucket.outcome = d.classification === "not_screened" || d.classification === "incomplete"
+      bucket.outcome = ev.event_type === "call_completed"
+        ? "Interview finished"
+        : d.classification === "not_screened" || d.classification === "incomplete"
         ? "Ended before screening finished — no score"
         : `Call ended — ${d.duration_sec ?? 0}s`
     } else if (ev.event_type === "call_missed") {
@@ -311,18 +313,24 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   // Ensure chronological/attempt labels are sensible (1st, 2nd, 3rd … by attempt or order)
   callResults.sort((a, b) => (Number(a?.attempt || 0) - Number(b?.attempt || 0)) || (String(a?.call_ended_at || "").localeCompare(String(b?.call_ended_at || ""))))
   const knownAttempts = new Set(callResults.map((a) => Number(a?.attempt)).filter((n) => Number.isFinite(n)))
+  // Calls from before attempts were saved: the activity log still has their ids,
+  // so the recording can be played from Bolna.
+  const loggedCalls = activityAttempts.filter((a) => a.execution_id && !seenExec.has(String(a.execution_id)))
   for (let n = 1; n < Number(participant?.call_attempts || 0); n++) {
     if (knownAttempts.has(n)) continue
+    const at = loggedCalls.findIndex((a) => a.attempt === n)
+    const logged = at >= 0 ? loggedCalls.splice(at, 1)[0] : null
     callResults.push({
       attempt: n,
       is_current: false,
       no_record: true,
-      bolna_execution_id: null,
+      recording_on_bolna: !!logged?.duration_seconds,
+      bolna_execution_id: logged?.execution_id || null,
       status: null,
       bolna_status: null,
-      classification_outcome: null,
-      call_ended_at: null,
-      call_duration_seconds: null,
+      classification_outcome: logged?.classification_outcome || null,
+      call_ended_at: logged?.ended_at || null,
+      call_duration_seconds: logged?.duration_seconds ?? null,
       recording_url: null,
       transcript_raw: null,
       transcripts: [],

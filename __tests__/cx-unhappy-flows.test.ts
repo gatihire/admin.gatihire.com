@@ -79,10 +79,11 @@ test("the time may come in the next answer", () => {
   assert.equal(r.ending, "callback")
   assert.equal(r.callAt?.toISOString(), at("2026-12-26T19:00:00"))
 })
-test("callback without a time: offer slots and still try again", () => {
+test("callback without a time: offer slots and wait, never ring at a time they did not choose", () => {
   const r = outcome(call("I am busy call me later"))
   assert.equal(r.message, "pick_time")
-  assert.ok(r.callAt)
+  assert.equal(r.callAt, null)
+  assert.equal(r.waitForReply, true)
 })
 test("a plain 'No' to the opener offers another time (18 Dec call)", () => {
   const r = outcome(call("No"))
@@ -219,4 +220,45 @@ test("'we already talked' or 'you called four times': stop and say sorry", () =>
     assert.equal(r.handToHr, true)
   }
   assert.equal(outcome(call("मुझे call मत करना")).ending, "opted_out")
+})
+
+test("the agent said goodbye: finished, never cut off", () => {
+  const hinglish = [HI, ...Array.from({ length: 8 }, () => ["user: main roz truck ka plan banata hoon", "assistant: Kaun si trip thi?"]).flat(), "assistant: Aapka bahut shukriya. Dhanyavaad, goodbye.", "user: Okay"].join("\n")
+  assert.equal(outcome(hinglish, "not_screened", 234).ending, "screened")
+  const short = call("Yes, good time", "I handle trips", "four trucks", "yes") + "\nassistant: That's all my questions, thank you. Goodbye.\nuser: Ok, bye"
+  const r = outcome(short, "not_screened", 77)
+  assert.deepEqual([r.ending, r.message, r.callAt], ["screened", null, null])
+  assert.equal(outcome(short, "not_screened", 30).message, null)
+  assert.equal(outcome(short, "incomplete", 77).ending, "finished_short")
+  const badLine = call("Hello", "I can't hear you", "hello") + "\nassistant: Okay, we'll call you back. I'm also sending a WhatsApp. Goodbye."
+  assert.equal(outcome(badLine, "not_screened", 50).ending, "cut_off", "a bad line is still retried")
+  assert.equal(outcome(call("yes", "I handle the"), "interrupted", 58).message, "cut_off")
+})
+test("spoken clock times, with a fixed now", () => {
+  const cases: Array<[string, string, string]> = [
+    ["three thirty", "14:17", "2026-12-26T15:30:00"], ["three thirty three thirty", "14:17", "2026-12-26T15:30:00"],
+    ["three thirty", "17:00", "2026-12-27T15:30:00"], ["three thirty", "06:00", "2026-12-26T15:30:00"],
+    ["teen bajke tees minute", "14:17", "2026-12-26T15:30:00"], ["तीन बजकर तीस मिनट", "14:17", "2026-12-26T15:30:00"],
+    ["साढ़े तीन बजे", "14:17", "2026-12-26T15:30:00"], ["saadhe teen baje", "14:17", "2026-12-26T15:30:00"], ["half past three", "14:17", "2026-12-26T15:30:00"],
+    ["quarter to four", "14:17", "2026-12-26T15:45:00"], ["पौने पांच", "14:17", "2026-12-26T16:45:00"], ["sawa chaar", "14:17", "2026-12-26T16:15:00"], ["सवा चार बजे", "14:17", "2026-12-26T16:15:00"],
+    ["five forty five", "14:17", "2026-12-26T17:45:00"], ["four fifteen", "14:17", "2026-12-26T16:15:00"], ["teen baje", "14:17", "2026-12-26T15:00:00"],
+    ["after half an hour", "14:17", "2026-12-26T14:47:00"], ["kal subah das baje", "14:17", "2026-12-27T10:00:00"], ["evening 6", "14:17", "2026-12-26T18:00:00"], ["6 baje", "14:17", "2026-12-26T18:00:00"],
+  ]
+  for (const [phrase, clock, want] of cases) assert.equal(parseCallbackPhrase(phrase, new Date(`2026-12-26T${clock}:00+05:30`))?.toISOString(), at(want), `${phrase} at ${clock}`)
+  for (const p of ["three thirty trucks", "I handle two twenty ton trucks", "sixty trucks"]) assert.equal(parseCallbackPhrase(p, NOW), null, p)
+})
+test("callback signals from the agent's words, and what is not a callback", () => {
+  const said = (...lines: string[]) => lines.join("\n")
+  const r = outcome(said(HI, "user: no no", "assistant: No problem. What time should I call you?", "user: half past four", "assistant: Okay, I've noted 4:30 pm for the call. You'll get a WhatsApp to confirm. Goodbye."))
+  assert.deepEqual([r.ending, r.callAt?.toISOString()], ["callback", at("2026-12-26T16:30:00")])
+  // What the agent said back is what the candidate agreed to.
+  const fixed = outcome(said(HI, "user: busy", "assistant: What time should I call you?", "user: five thirty no no six thirty", "assistant: Okay, I'll call you at 6:30 pm. Goodbye."))
+  assert.equal(fixed.callAt?.toISOString(), at("2026-12-26T18:30:00"))
+  assert.equal(outcome(call("no, not now")).ending, "not_now")
+  const stop = outcome(said(HI, "user: don't call me again", "assistant: Understood. We won't call you again. Goodbye.", "user: not at six pm also"))
+  assert.deepEqual([stop.ending, stop.callAt], ["opted_out", null])
+  const work = said(HI, "user: yes", "assistant: What do you handle yourself?", "user: main vendor ko call karta hoon", "assistant: Which vendor?")
+  assert.equal(outcome(work, "interrupted", 50).ending, "cut_off")
+  const noted = said(HI, "user: yes", "assistant: What do you handle?", "user: dispatch for north", "assistant: Noted. How many trucks?")
+  assert.equal(outcome(noted, "interrupted", 50).ending, "cut_off")
 })

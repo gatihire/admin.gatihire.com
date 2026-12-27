@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
 import { playableRecordingUrl } from "@/lib/recording-archive"
+import { recordingUrlForAttempt } from "@/lib/call-attempts"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -22,7 +23,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { id } = await params
   const { data: p } = await supabaseAdmin
     .from("phone_screening_participants")
-    .select("id, recording_url, bolna_execution_id, screening_context")
+    .select("id, recording_url, bolna_execution_id, screening_context, candidates: candidate_id (phone)")
     .eq("id", id)
     .maybeSingle()
   if (!p) return NextResponse.json({ error: "Participant not found" }, { status: 404 })
@@ -30,11 +31,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const executionId = request.nextUrl.searchParams.get("execution_id")
   let recordingUrl = p.recording_url as string | null
   if (executionId && executionId !== p.bolna_execution_id) {
-    const history = (p.screening_context as any)?.call_attempt_history
-    const attempt = Array.isArray(history)
-      ? history.find((h: any) => String(h?.bolna_execution_id || "") === executionId)
-      : null
-    recordingUrl = attempt?.recording_url || null
+    recordingUrl = await recordingUrlForAttempt(p, executionId)
   }
   if (!recordingUrl) return NextResponse.json({ error: "This call has no recording" }, { status: 404 })
 

@@ -130,7 +130,9 @@ export function applyEnrichedVerdict(opts: {
   const heuristic = scoreIsHeuristic(opts.verdictJson)
   const hasRealScore =
     !heuristic &&
-    (typeof opts.aiScore === "number" || typeof opts.aiRecommendation === "string")
+    // "further_review" with no score is what we write when there was nothing to
+    // judge yet. Counting it as a verdict left finished calls with no score.
+    (typeof opts.aiScore === "number" || (typeof opts.aiRecommendation === "string" && opts.aiRecommendation !== "further_review"))
   const derived = deriveFallbackScore({
     hasScore: hasRealScore,
     isIncomplete: opts.isIncomplete,

@@ -33,6 +33,36 @@ const NUMBERS: Record<string, number> = {
   ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5, chhe: 6, che: 6, saat: 7, aath: 8, nau: 9, das: 10, gyarah: 11, barah: 12,
   "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "छे": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "ग्यारह": 11, "बारह": 12,
 }
+/** Minutes people say after an hour: "three thirty", "teen bajke tees minute". */
+const MINUTE_WORDS: Record<string, number> = {
+  fifteen: 15, twenty: 20, thirty: 30, forty: 40, "forty five": 45, "forty-five": 45, fifty: 50,
+  pandrah: 15, bees: 20, tees: 30, chalis: 40, paintalis: 45, "पंद्रह": 15, "पन्द्रह": 15, "बीस": 20, "तीस": 30, "चालीस": 40, "पैंतालीस": 45,
+}
+const L = "(?<![a-z0-9\\u0900-\\u097f])"
+const R = "(?![a-z0-9\\u0900-\\u097f])"
+const anyOf = (words: string[]) => [...words].sort((a, b) => b.length - a.length).join("|")
+const HOUR = `(${anyOf(Object.keys(NUMBERS).filter((w) => NUMBERS[w] <= 12))}|1[0-2]|[1-9])`
+const MINUTE = `(${anyOf(Object.keys(MINUTE_WORDS))}|[0-5]\\d)`
+const HALF = new RegExp(`${L}(?:half past|sadh?e|saadh?e|साढ\u093c?े)\\s+${HOUR}${R}`, "g")
+const PAST = new RegExp(`${L}(?:quarter past|sawa|savaa?|सवा)\\s+${HOUR}${R}`, "g")
+const BEFORE = new RegExp(`${L}(?:quarter to|paune|pone|पौने)\\s+${HOUR}${R}`, "g")
+const BAJKE = new RegExp(`${L}${HOUR}\\s*(?:baj\\s?(?:ke|kar)|बज\\s?(?:के|कर))\\s*${MINUTE}(?:\\s*(?:minutes?|मिनट))?${R}`, "g")
+// Not "three thirty trucks" or "two twenty minutes": only a time stands alone.
+const SPOKEN = new RegExp(`${L}(${anyOf(Object.keys(NUMBERS).filter((w) => /^[a-z]+$/.test(w) && NUMBERS[w] <= 12 && w !== "do"))})\\s+(forty[ -]five|fifteen|twenty|thirty|forty|fifty)(?=\\s*(?:$|[,.?!।]|am\\b|pm\\b|a\\.m|p\\.m|baje|बजे|o'?\\s?clock|${anyOf(["today", "tomorrow", "kal", "aaj", "ko", "tak", "ke", "call", "sharp", "please", "sir", "in the", "is", "works", "okay", "ok", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"])}\\b))`, "g")
+const hourOf = (w: string) => NUMBERS[w] ?? Number(w)
+const minuteOf = (w: string) => MINUTE_WORDS[w] ?? Number(w)
+const hm = (h: number, m: number) => ` ${h}:${String(m).padStart(2, "0")} `
+
+/** "saadhe teen", "quarter to four", "three thirty" -> "3:30". */
+function clockWords(t: string): string {
+  return t
+    .replace(HALF, (_, h) => hm(hourOf(h), 30))
+    .replace(PAST, (_, h) => hm(hourOf(h), 15))
+    .replace(BEFORE, (_, h) => hm(hourOf(h) === 1 ? 12 : hourOf(h) - 1, 45))
+    .replace(BAJKE, (_, h, m) => hm(hourOf(h), minuteOf(m)))
+    .replace(SPOKEN, (_, h, m) => hm(hourOf(h), minuteOf(m)))
+}
+
 const WEEKDAYS: Array<[RegExp, number]> = [
   [/\bsunday\b|raviwar|रविवार/, 0], [/\bmonday\b|somwar|सोमवार/, 1], [/\btuesday\b|mangalwar|मंगलवार/, 2],
   [/\bwednesday\b|budhwar|बुधवार/, 3], [/\bthursday\b|guruwar|गुरुवार/, 4], [/\bfriday\b|shukrawar|शुक्रवार/, 5],
@@ -40,14 +70,19 @@ const WEEKDAYS: Array<[RegExp, number]> = [
 ]
 
 function normalise(raw: string): string {
-  let t = ` ${String(raw || "").toLowerCase()} `
-  t = t.replace(/[०-९]/g, (d) => String("०१२३४५६७८९".indexOf(d)))
+  let t = ` ${String(raw || "").toLowerCase().normalize("NFC")} `
+  t = clockWords(t.replace(/[०-९]/g, (d) => String("०१२३४५६७८९".indexOf(d))))
   for (const [re, to] of NORMALISE.slice(1)) t = t.replace(re, to)
   t = t.replace(/a\.m\.?/g, "am").replace(/p\.m\.?/g, "pm")
   // Number words count only right before a unit, so "ek baar" or "do call" is not a number.
   t = t.replace(/([a-z\u0900-\u097f]+)(?=\s+(?:minutes|hour|hours|oclock|am\b|pm\b))/g, (w) => (w in NUMBERS ? String(NUMBERS[w]) : w))
   // "after six", "around five": people rarely say "o'clock".
   t = t.replace(/\b(at|after|around|by)\s+([a-z]+)\b(?!\s*(?:days?|weeks?|months?|years?))/g, (m, p, w) => (w in NUMBERS && NUMBERS[w] <= 12 ? `${p} ${NUMBERS[w]}` : m))
+  // "evening 6", "shaam ko chhe".
+  t = t.replace(/ (morning|afternoon|evening|night)\s+(?:ko\s+|at\s+|mein\s+)?([a-z\u0900-\u097f]+|\d{1,2})(?=\s*(?:[,.?!।]|$))/g, (m, p, w) => {
+    const h = NUMBERS[w] ?? Number(w)
+    return h >= 1 && h <= 12 ? ` ${p} ${h} oclock ` : m
+  })
   return t.replace(/\s+/g, " ")
 }
 

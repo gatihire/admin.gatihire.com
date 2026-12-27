@@ -759,7 +759,7 @@ export function PhoneScreeningResultsSheet({
     ? selectedCall.transcripts
     : (selectedCall?.is_current ? (d.transcripts || []) : parseTranscriptSegments(selectedCall?.transcript_raw))
   // Played through our own route: Bolna's links need our API key.
-  const selectedRecordingUrl = (selectedCall?.recording_url || (selectedCall?.is_current ? d.recording_url : null))
+  const selectedRecordingUrl = (selectedCall?.recording_url || (selectedCall as any)?.recording_on_bolna || (selectedCall?.is_current ? d.recording_url : null))
     ? `/api/phone-screening/participants/${participantId}/recording${
         selectedCall?.bolna_execution_id ? `?execution_id=${encodeURIComponent(selectedCall.bolna_execution_id)}` : ""
       }`

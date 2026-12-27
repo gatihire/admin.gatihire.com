@@ -5,6 +5,7 @@
 // Preserves the exact behavior of the previous inline trigger implementation.
 
 import { cxEnabled } from "@/lib/cx-flags"
+import { snapshotPreviousCallAttempt } from "@/lib/call-attempts"
 import { supabaseAdmin } from "@/lib/supabase"
 import { placeBolnaCall } from "@/lib/bolna"
 import type { DialActor } from "@/lib/call-gate-policy"
@@ -1100,6 +1101,17 @@ if (i > 0 && i % WHATSAPP_BATCH_SIZE === 0) {
     }
 
     if (result.success && result.executionId) {
+      let earlierCalls: unknown[] | null = null
+      if (participantId) {
+        await snapshotPreviousCallAttempt(participantId, result.executionId)
+        const { data: saved } = await supabaseAdmin
+          .from("phone_screening_participants")
+          .select("screening_context")
+          .eq("id", participantId)
+          .maybeSingle()
+        const history = (saved?.screening_context as any)?.call_attempt_history
+        if (Array.isArray(history) && history.length) earlierCalls = history
+      }
       await supabaseAdmin
         .from("phone_screening_participants")
         .update({
@@ -1117,6 +1129,7 @@ if (i > 0 && i % WHATSAPP_BATCH_SIZE === 0) {
           next_placement_retry_at: null,
           provider_error: null,
           screening_context: {
+            ...(earlierCalls ? { call_attempt_history: earlierCalls } : {}),
             jobTitle: job.title,
             clientName: job.client_name || client?.name || "",
             origin,

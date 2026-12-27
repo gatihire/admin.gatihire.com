@@ -355,7 +355,7 @@ export async function cancelBolnaScheduledCall(messageId?: string | null): Promi
  */
 export async function scheduleOutreachFollowup(
   participantId: string,
-  action: "nudge" | "escalate",
+  action: "nudge" | "escalate" | "handover",
   delaySeconds: number
 ): Promise<{ scheduled: boolean; error?: string }> {
   const token = getQStashToken()
@@ -912,6 +912,9 @@ export async function placeCallForParticipant(
     row.booking_source === HR_EXACT_TIME_SOURCE ||
     slotCtx?.hrScheduledSlot?.source === HR_EXACT_TIME_SOURCE ||
     !!slotCtx?.hrScheduledSlot?.scheduledAt
+
+  const { snapshotPreviousCallAttempt } = await import("@/lib/call-attempts")
+  await snapshotPreviousCallAttempt(participantId, result.executionId)
 
   await supabaseAdmin
     .from("phone_screening_participants")

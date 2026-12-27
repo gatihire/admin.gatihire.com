@@ -6,6 +6,7 @@ import { placeCallImmediately, scheduleOutreachFollowup, MAX_TOTAL_CALL_ATTEMPTS
 import { isWithinSystemCallingHours, nextSystemCallingStart } from "@/lib/call-gate-policy"
 import { sendPreCallReminder } from "@/lib/call-reminders"
 import { cxEnabled } from "@/lib/cx-flags"
+import { handOverIfStillWaiting } from "@/lib/call-recovery"
 import { logger } from "@/lib/logger"
 
 export const runtime = "nodejs"
@@ -21,6 +22,9 @@ async function handler(request: NextRequest) {
     if (participantId && body?.action === "precall") {
       const result = await sendPreCallReminder(participantId, String(body?.callAt || ""), Number(body?.minutes) || 10)
       return NextResponse.json({ success: result.sent, skipped: !result.sent, reason: result.reason })
+    }
+    if (participantId && body?.action === "handover") {
+      return NextResponse.json({ success: true, handedOver: await handOverIfStillWaiting(participantId) })
     }
     const action = body?.action === "escalate" ? "escalate" : "nudge"
 

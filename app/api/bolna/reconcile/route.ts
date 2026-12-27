@@ -4,7 +4,7 @@ export const runtime = "nodejs"
 import { supabaseAdmin } from "@/lib/supabase"
 import { logger } from "@/lib/logger"
 import { getInternalAuthContext, hasPermission } from "@/lib/internal-auth"
-import { getBolnaExecution, BOLNA_TERMINAL_STATUSES } from "@/lib/bolna"
+import { getBolnaExecution, isFinalExecution, BOLNA_TERMINAL_STATUSES } from "@/lib/bolna"
 import {
   resolveSyncTarget,
   persistBolnaExecutionId,
@@ -224,7 +224,10 @@ export async function GET(request: NextRequest) {
         continue
       }
 
-      if (!BOLNA_TERMINAL_STATUSES.has(execution.status)) {
+      // "call-disconnected" for over five minutes is an ended call whose last
+      // status never came.
+      const droppedAndSettled = !BOLNA_TERMINAL_STATUSES.has(execution.status) && isFinalExecution(execution)
+      if (!BOLNA_TERMINAL_STATUSES.has(execution.status) && !droppedAndSettled) {
         // A real call cannot run for 90+ minutes. If the provider still reports
         // in-progress after that, mark it stalled so HR gets an actionable card
         // instead of an endless "On the call now".
@@ -290,7 +293,7 @@ export async function GET(request: NextRequest) {
         bolnaStatus: execution.status,
       })
 
-      if (execution.status === "completed") {
+      if (execution.status === "completed" || (droppedAndSettled && execution.transcript)) {
         await handleCompletedExecution(target.id, execution)
       } else {
         // Resolve the full participant record for retry/failure bookkeeping (bulk + single).

@@ -1,3 +1,4 @@
+import { applyEnrichedVerdict } from "../lib/call-scoring"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { clientAnswer, isFresherRole, openingLine, startLanguageFor, withCallVariables } from "../lib/call-opening"
@@ -93,4 +94,19 @@ test("daily analysis: weak calls that ran long and strong calls cut short are na
 test("the report day is an Indian day", () => {
   assert.equal(istDay("2026-12-26").from.toISOString(), "2026-12-25T18:30:00.000Z")
   assert.equal(shiftDay("2027-01-01", -1), "2026-12-31")
+})
+test("v2 prompt: no repeated question, no question joined to the goodbye, no unbooked promise", () => {
+  assert.match(BOLNA_MASTER_PROMPT_V2, /never ask the same question twice in a call/)
+  assert.match(BOLNA_MASTER_PROMPT_V2, /Never put a question and a closing in one turn/)
+  assert.match(BOLNA_MASTER_PROMPT_V2, /You'll get a WhatsApp to confirm/)
+  assert.doesNotMatch(BOLNA_MASTER_PROMPT_V2, /say their time back/)
+})
+test("calls after 9 pm count as outside hours, one that began before does not", () => {
+  const c = (endedAt: string, durationSec: number): any => ({ participantId: "x", name: "A", role: "R", durationSec, score: null, recommendation: null, classification: null, earlyExit: false, costUnits: 0, hangupReason: null, hangupBy: null, endedAt, agentId: null, signals: null, rating: null })
+  assert.equal(buildCallReport([c("2026-12-24T21:20:00+05:30", 60), c("2026-12-24T21:03:00+05:30", 300), c("2026-12-24T12:00:00+05:30", 60)]).outsideHours, 1)
+})
+test("a finished call with no score is scored, a bare 'further review' is not a score", () => {
+  const got = applyEnrichedVerdict({ verdictJson: {}, aiScore: null, aiRecommendation: "further_review", isIncomplete: false, overallVerdict: "good_fit" })
+  assert.equal(got?.score, 7)
+  assert.equal(applyEnrichedVerdict({ verdictJson: {}, aiScore: 5, aiRecommendation: "further_review", isIncomplete: false, overallVerdict: "good_fit" }), null)
 })

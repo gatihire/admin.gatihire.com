@@ -392,6 +392,27 @@ export const BOLNA_TERMINAL_STATUSES = new Set([
   "balance-low",
 ])
 
+const NEVER_CONNECTED = new Set(["no-answer", "busy", "failed", "canceled", "error", "balance-low"])
+/** Bolna fills in the length and transcript 5–15 s after the line drops. */
+const SETTLED_MS = 5 * 60_000
+
+/**
+ * Has Bolna finished writing this call? The first webhook after a hang-up has
+ * no duration; judging the call on it told finished candidates they were cut
+ * off. After five minutes we take what there is, so nothing waits forever.
+ */
+export function isFinalExecution(e: BolnaExecution, now: number = Date.now()): boolean {
+  const status = String(e.status || "").toLowerCase()
+  if (NEVER_CONNECTED.has(status)) return true
+  const updated = Date.parse(String(e.updated_at || ""))
+  const settled = Number.isFinite(updated) && now - updated > SETTLED_MS
+  if (status === "completed" || status === "stopped") {
+    const seconds = Number(e.conversation_duration || e.telephony_data?.duration || 0)
+    return settled || (seconds > 0 && (seconds <= 20 || !!String(e.transcript || "").trim()))
+  }
+  return /disconnect|ended|hangup/.test(status) && settled
+}
+
 /**
  * Verify an incoming Bolna webhook. Bolna sends webhooks from a fixed source IP.
  * When the source IP is unavailable (e.g. behind a proxy), fall back to a shared token.

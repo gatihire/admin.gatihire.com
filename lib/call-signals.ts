@@ -13,6 +13,8 @@ export interface CallSignals {
   notInterested: boolean
   /** The candidate asked to be called another time. */
   callbackRequested: boolean
+  /** What the agent said it would do ("3:30 baje call karenge"): the time the candidate heard and agreed to. */
+  agentPromise: string | null
   /** Their words, for the time parser and for HR. */
   callbackText: string | null
   /** Said no to "is this a good time?" and nothing else. */
@@ -63,6 +65,7 @@ const IN_A_WHILE = /(?:after|in) .{0,14}(?:minutes?|hours?)|(?:minutes?|ghant[ae
  * Latin first.
  */
 const LATIN: Array<[RegExp, string]> = [
+  [/मैं/g, "main"], [/करता/g, "karta"], [/करती/g, "karti"], [/करूंगा|करूँगा/g, "karunga"], [/करूंगी|करूँगी/g, "karungi"], [/करेंगे/g, "karenge"], [/करते/g, "karte"], [/थोड़ा/g, "thoda"], [/किस/g, "kis"], [/कब/g, "kab"],
   [/कॉल/g, "call"], [/फ़ोन|फोन/g, "phone"], [/टाइम|समय|वक़्त|वक्त/g, "time"], [/अभी/g, "abhi"], [/बाद/g, "baad"],
   [/परसों/g, "parso"], [/कल/g, "kal"], [/आज/g, "aaj"], [/सुबह/g, "subah"], [/शाम/g, "shaam"], [/दोपहर/g, "dopahar"], [/बजे/g, "baje"],
   [/मिनट/g, "minute"], [/घंटे|घंटा/g, "ghante"], [/नहीं|नही/g, "nahi"], [/मत(?=\s|$)/g, "mat"], [/में/g, "mein"], [/थोड़ी|थोड़ी/g, "thodi"], [/देर/g, "der"],
@@ -80,6 +83,15 @@ const LATIN_WORDS = LATIN.map(([re, w]): [RegExp, string] => [
 export function toLatin(text: string): string {
   return LATIN_WORDS.reduce((t, [re, w]) => t.replace(re, w), plain(text)).replace(/\s+/g, " ").trim()
 }
+
+/** The agent asks for a time. "Good time to talk?" is the opener, not this. */
+const AGENT_ASKS_TIME = /(?:kis time|kitne baje|kab)\b.{0,20}\b(?:call|phone|baat)|what time\b.{0,20}\b(?:call|phone|suits?|works?|good)|when (?:should|can|shall|would|may)\b.{0,20}\b(?:call|phone)/i
+/** The agent says it will ring again. */
+const AGENT_WILL_CALL = /\b(?:i'?ll|i will|we'?ll|we will)\b.{0,15}\bcall\b|call(?: ?back)? (?:karenge|karunga|karte)|\bnoted\b.{0,80}\b(?:call|whatsapp)|note kar.{0,80}(?:call|whatsapp)/i
+const AGENT_WONT_CALL = /won'?t call|will not call|call nahi/i
+/** "No, I'll call you": only as the answer to "is this a good time?". */
+const I_WILL_CALL = /\bmain\b.{0,25}\bcall kar(?:ta|ti|unga|ungi|te)|\bi(?:'ll| will) call\b|thoda baad/i
+const GOOD_TIME = /good time|time to talk|can we talk|baat kar|baat ho/i
 
 export function readCallSignals(input: { transcript: string; hangupBy?: string | null; hangupReason?: string | null }): CallSignals {
   const segs = parseSegments(input.transcript || "")
@@ -107,9 +119,34 @@ export function readCallSignals(input: { transcript: string; hangupBy?: string |
   const shortCall = texts.length <= 8 && words <= 80
   const alreadySpoke = !optedOut && early.some((t) => ALREADY_SPOKE.test(t))
   const later = early.find((t) => asksLater(t) && (shortCall || /call me (?:back|later|after|at|tomorrow)/i.test(t))) || (shortCall ? early.find((t) => t.split(" ").length <= 20 && (IN_A_WHILE.test(t) || BUSY_NOW.test(t))) : undefined) || (texts.length <= 8 ? texts.find((t) => /call (?:me )?(?:back|later)|baad mein call|बाद में कॉल/i.test(t)) : undefined)
-  const callbackRequested = !optedOut && !wrongPerson && !notInterested && !callScreener && !alreadySpoke && !!later
+  const cannotHear = texts.some((t) => CANNOT_HEAR.test(t))
+  const helloTurns = Math.max(0, texts.filter((t) => HELLO_ONLY.test(t)).length - (texts[0] && HELLO_ONLY.test(texts[0]) ? 1 : 0))
+
+  // What the agent asked and promised is clearer than half-heard speech.
+  let asked: string | undefined
+  let selfCall: string | undefined
+  let turn = -1
+  let question = ""
+  for (const s of segs) {
+    if (s.speaker === "ai") {
+      question = toLatin(s.text)
+      continue
+    }
+    if (!s.text.trim()) continue
+    turn++
+    const t = texts[turn]
+    const short = t.split(/\s+/).length <= 12
+    if (!asked && short && AGENT_ASKS_TIME.test(question)) asked = t
+    if (!selfCall && turn <= 1 && short && GOOD_TIME.test(question) && I_WILL_CALL.test(t)) selfCall = t
+  }
+  // "We'll call you back" is also what the agent says when the line is bad.
+  const promise = shortCall && !cannotHear && helloTurns < 2
+    ? agent.slice(-2).map((s) => s.text.trim()).filter((t) => AGENT_WILL_CALL.test(toLatin(t)) && !AGENT_WONT_CALL.test(toLatin(t))).pop() || null
+    : null
+  const wants = later || (shortCall ? asked || selfCall : undefined) || (promise && texts.length ? texts[texts.length - 1] : undefined)
+  const callbackRequested = !optedOut && !wrongPerson && !notInterested && !callScreener && !alreadySpoke && !!wants
   // The time is often in the next answer ("when is good?" "after six").
-  const callbackText = callbackRequested ? said.slice(texts.indexOf(later!), texts.indexOf(later!) + 6).join(" ") : null
+  const callbackText = callbackRequested ? said.slice(texts.indexOf(wants!), texts.indexOf(wants!) + 6).join(" ") : null
   const agentHungUp = /plivo|bolna|agent/i.test(String(input.hangupBy || "")) && /end_call|agent/i.test(String(input.hangupReason || ""))
 
   return {
@@ -118,17 +155,19 @@ export function readCallSignals(input: { transcript: string; hangupBy?: string |
     notInterested,
     callbackRequested,
     callbackText,
+    agentPromise: callbackRequested ? promise : null,
     notNow: !callbackRequested && !optedOut && !wrongPerson && !notInterested && words <= 20 &&
       // The answer to "is this a good time?", not a "no" later in the interview.
       NO_ONLY.test(texts[HELLO_ONLY.test(texts[0] || "") ? 1 : 0] || ""),
-    cannotHear: texts.some((t) => CANNOT_HEAR.test(t)),
+    cannotHear,
     callScreener,
     alreadySpoke,
     candidateTurns: texts.length,
     candidateWords: words,
-    helloTurns: Math.max(0, texts.filter((t) => HELLO_ONLY.test(t)).length - (texts[0] && HELLO_ONLY.test(texts[0]) ? 1 : 0)),
+    helloTurns,
     stillThereCount: agent.filter((s) => STILL_THERE.test(s.text)).length,
-    agentClosed: agent.slice(-2).some((s) => AGENT_CLOSING.test(s.text)),
+    // "Can't hear you, we'll call back. Goodbye" is a broken call, not an ending.
+    agentClosed: agent.slice(-2).some((s) => AGENT_CLOSING.test(s.text) && (!AGENT_WILL_CALL.test(toLatin(s.text)) || AGENT_WONT_CALL.test(toLatin(s.text)))),
     agentEndedEarly: agentHungUp && texts.length < 2,
   }
 }
